@@ -1,0 +1,33 @@
+# Dependencies & caches
+node_modules/
+frontend/node_modules/
+bun.lock
+*.log
+npm-debug.log*
+
+# Build artifacts
+dist/
+frontend/dist/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Local tooling, IDE, & test artifacts
+.git/
+.gitignore
+.playwright-cli/
+.aistudio/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

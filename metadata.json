@@ -1,0 +1,6 @@
+{
+  "name": "Spendly — Pencatat Pengeluaran Harian AI Multimodal",
+  "description": "Catat pengeluaran harian tanpa ribet lewat suara, foto struk, atau teks singkat menggunakan Google Gemini Multimodal dengan output terstruktur.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
