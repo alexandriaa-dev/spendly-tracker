@@ -1,209 +1,547 @@
-export const EXPENSE_CATEGORIES = [
-  'Makanan & Minuman',
-  'Transportasi',
-  'Belanja Harian',
-  'Tagihan & Utilitas',
-  'Hiburan & Gaya Hidup',
-  'Produktivitas & Lainnya',
-];
-
-export const CONFIDENCE_LEVELS = ['Tinggi', 'Sedang', 'Perlu Cek'];
-export const INPUT_SOURCES = ['Suara', 'Struk', 'Teks'];
-
-export const CATEGORY_COLORS = {
-  'Makanan & Minuman': '#1D4ED8',
-  Transportasi: '#0284C7',
-  'Belanja Harian': '#0F766E',
-  'Tagihan & Utilitas': '#475569',
-  'Hiburan & Gaya Hidup': '#4338CA',
-  'Produktivitas & Lainnya': '#64748B',
-};
-
-export function getTodayIsoDate(now = new Date()) {
+import {
+  CATEGORY_COLORS,
+  CONFIDENCE_LEVELS,
+  EXPENSE_CATEGORIES,
+  FUNDING_SOURCES,
+  FUNDING_SOURCE_COLORS,
+  INCOME_CATEGORIES,
+  INPUT_SOURCES
+} from "../types";
+function getTodayIsoDate(now = /* @__PURE__ */ new Date()) {
   const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
-
-export function formatIdr(amount) {
+function offsetIsoDate(daysAgo, baseDate = /* @__PURE__ */ new Date()) {
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  d.setDate(d.getDate() - daysAgo);
+  return getTodayIsoDate(d);
+}
+function formatIdr(amount) {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
   const isNegative = safe < 0;
-  const formatted = Math.abs(safe)
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${isNegative ? '-' : ''}Rp ${formatted}`;
+  const formatted = Math.abs(safe).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${isNegative ? "-" : ""}Rp ${formatted}`;
 }
-
-export function formatCompactIdr(amount) {
-  const abs = Math.abs(amount);
-  if (abs >= 1_000_000) {
-    const val = (amount / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
-    return `Rp ${val} jt`;
+function formatSignedIdr(amount, type) {
+  if (type === "Pemasukan") {
+    return `+${formatIdr(Math.abs(amount))}`;
   }
-  if (abs >= 1_000) {
-    return `Rp ${Math.round(amount / 1_000)} rb`;
+  if (type === "Pengeluaran") {
+    return `-${formatIdr(Math.abs(amount))}`;
+  }
+  if (amount > 0) return `+${formatIdr(amount)}`;
+  if (amount < 0) return `-${formatIdr(Math.abs(amount))}`;
+  return formatIdr(0);
+}
+function formatCompactIdr(amount) {
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? "-" : "";
+  if (abs >= 1e6) {
+    const val = (abs / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",");
+    return `${sign}Rp ${val} jt`;
+  }
+  if (abs >= 1e3) {
+    const val = Math.round(abs / 1e3);
+    return `${sign}Rp ${val} rb`;
   }
   return formatIdr(amount);
 }
-
-export function formatDateId(isoDate) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
-  if (!match) return isoDate || '';
+function formatDateId(isoDate) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
   const [, year, monthStr, dayStr] = match;
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  return `${Number(dayStr)} ${months[Number(monthStr) - 1] || monthStr} ${year}`;
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "Mei",
+    "Jun",
+    "Jul",
+    "Agu",
+    "Sep",
+    "Okt",
+    "Nov",
+    "Des"
+  ];
+  const monthIdx = Number(monthStr) - 1;
+  const monthName = months[monthIdx] ?? monthStr;
+  return `${Number(dayStr)} ${monthName} ${year}`;
 }
-
-export function formatDuration(seconds) {
+function formatShortDateId(isoDate) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const [, , monthStr, dayStr] = match;
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "Mei",
+    "Jun",
+    "Jul",
+    "Agu",
+    "Sep",
+    "Okt",
+    "Nov",
+    "Des"
+  ];
+  const monthName = months[Number(monthStr) - 1] ?? monthStr;
+  return `${Number(dayStr)} ${monthName}`;
+}
+function formatDuration(seconds) {
   const clamped = Math.max(0, Math.floor(seconds));
-  const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
-  const secs = String(clamped % 60).padStart(2, '0');
+  const mins = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const secs = String(clamped % 60).padStart(2, "0");
   return `${mins}:${secs}`;
 }
-
-export function normalizeCategory(raw) {
-  if (EXPENSE_CATEGORIES.includes(raw)) return raw;
-  const lower = String(raw || '').toLowerCase();
-  if (lower.includes('makan') || lower.includes('minum') || lower.includes('kopi')) return 'Makanan & Minuman';
-  if (lower.includes('transport') || lower.includes('parkir') || lower.includes('bensin') || lower.includes('ojek')) return 'Transportasi';
-  if (lower.includes('belanja') || lower.includes('pasar') || lower.includes('minimarket')) return 'Belanja Harian';
-  if (lower.includes('tagihan') || lower.includes('listrik') || lower.includes('pulsa') || lower.includes('internet')) return 'Tagihan & Utilitas';
-  if (lower.includes('hiburan') || lower.includes('gaya') || lower.includes('nonton')) return 'Hiburan & Gaya Hidup';
-  return 'Produktivitas & Lainnya';
+function getCategoriesForType(type) {
+  return type === "Pemasukan" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 }
-
-export function normalizeConfidence(raw) {
-  if (CONFIDENCE_LEVELS.includes(raw)) return raw;
-  const lower = String(raw || '').toLowerCase();
-  if (lower.includes('tinggi') || lower.includes('high')) return 'Tinggi';
-  if (lower.includes('cek') || lower.includes('low') || lower.includes('rendah')) return 'Perlu Cek';
-  return 'Sedang';
+function normalizeTransactionType(raw) {
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower === "pemasukan" || lower === "income" || lower.includes("masuk") || lower.includes("gaji") || lower.includes("kiriman")) {
+    return "Pemasukan";
+  }
+  return "Pengeluaran";
 }
-
-export function normalizeIsoDate(raw, fallbackToday = getTodayIsoDate()) {
+function normalizeFundingSource(raw) {
+  if (raw && FUNDING_SOURCES.includes(raw)) {
+    return raw;
+  }
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower.includes("qris") || lower.includes("ewallet") || lower.includes("e-wallet") || lower.includes("gopay") || lower.includes("ovo") || lower.includes("dana") || lower.includes("shopeepay") || lower.includes("linkaja")) {
+    return "QRIS / E-Wallet";
+  }
+  if (lower.includes("transfer") || lower.includes("bank") || lower.includes("bca") || lower.includes("mandiri") || lower.includes("bri") || lower.includes("bni") || lower.includes("seabank") || lower.includes("jago") || lower.includes("livin")) {
+    return "Transfer Bank";
+  }
+  if (lower.includes("kartu") || lower.includes("debit") || lower.includes("kredit") || lower.includes("card") || lower.includes("visa") || lower.includes("mastercard")) {
+    return "Kartu Debit/Kredit";
+  }
+  return "Tunai";
+}
+function normalizeCategory(raw, type = "Pengeluaran") {
+  if (type === "Pemasukan") {
+    if (INCOME_CATEGORIES.includes(raw)) {
+      return raw;
+    }
+    const lower2 = (raw ?? "").toLowerCase();
+    if (lower2.includes("gaji") || lower2.includes("freelance") || lower2.includes("proyek") || lower2.includes("fee") || lower2.includes("honor")) {
+      return "Gaji & Freelance";
+    }
+    if (lower2.includes("kirim") || lower2.includes("saku") || lower2.includes("ortu") || lower2.includes("beasiswa") || lower2.includes("hadiah")) {
+      return "Kiriman & Uang Saku";
+    }
+    if (lower2.includes("jual") || lower2.includes("bisnis") || lower2.includes("omzet") || lower2.includes("dagang") || lower2.includes("toko")) {
+      return "Penjualan & Bisnis";
+    }
+    return "Lainnya";
+  }
+  if (EXPENSE_CATEGORIES.includes(raw)) {
+    return raw;
+  }
+  const lower = (raw ?? "").toLowerCase();
+  if (lower.includes("makan") || lower.includes("minum") || lower.includes("kopi")) {
+    return "Makanan & Minuman";
+  }
+  if (lower.includes("transport") || lower.includes("parkir") || lower.includes("bensin") || lower.includes("ojek")) {
+    return "Transportasi";
+  }
+  if (lower.includes("belanja") || lower.includes("pasar") || lower.includes("minimarket")) {
+    return "Belanja Harian";
+  }
+  if (lower.includes("tagihan") || lower.includes("listrik") || lower.includes("pulsa") || lower.includes("internet") || lower.includes("admin")) {
+    return "Tagihan & Utilitas";
+  }
+  if (lower.includes("hiburan") || lower.includes("gaya") || lower.includes("nonton")) {
+    return "Hiburan & Gaya Hidup";
+  }
+  return "Produktivitas & Lainnya";
+}
+function normalizeConfidence(raw) {
+  if (raw && CONFIDENCE_LEVELS.includes(raw)) {
+    return raw;
+  }
+  const lower = (raw ?? "").toLowerCase();
+  if (lower.includes("tinggi") || lower.includes("high")) return "Tinggi";
+  if (lower.includes("cek") || lower.includes("low") || lower.includes("rendah")) return "Perlu Cek";
+  return "Sedang";
+}
+function normalizeIsoDate(raw, fallbackToday = getTodayIsoDate()) {
   if (!raw) return fallbackToday;
-  const trimmed = String(raw).trim();
+  const trimmed = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const parsed = new Date(`${trimmed}T00:00:00`);
-    if (!Number.isNaN(parsed.getTime())) return trimmed;
+    const parsed = /* @__PURE__ */ new Date(`${trimmed}T00:00:00`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return trimmed;
+    }
   }
   return fallbackToday;
 }
-
-export function normalizeExtractedTransactions(rawList, source, todayIso = getTodayIsoDate()) {
-  const nowIso = new Date().toISOString();
-  return (rawList || [])
-    .filter((item) => item && typeof item.item === 'string' && item.item.trim().length > 0)
-    .map((raw, index) => {
-      const amount = Math.max(0, Math.round(Number(raw.amount_idr) || 0));
-      const confidence = amount <= 0 ? 'Perlu Cek' : normalizeConfidence(raw.confidence);
-      const trimmedNotes = typeof raw.notes === 'string' ? raw.notes.trim() : '';
-      return {
-        id: `tx_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`,
-        item: raw.item.trim(),
-        category: normalizeCategory(raw.category),
-        amount_idr: amount,
-        date: normalizeIsoDate(raw.date, todayIso),
-        confidence,
-        source,
-        notes: trimmedNotes || undefined,
-        createdAt: nowIso,
-      };
-    });
+function normalizeInputSource(raw) {
+  if (raw && INPUT_SOURCES.includes(raw)) {
+    return raw;
+  }
+  return "Teks";
 }
-
-export function computeCategoryBreakdown(transactions) {
-  const total = transactions.reduce((sum, tx) => sum + tx.amount_idr, 0);
-  const grouped = new Map();
-  for (const tx of transactions) {
-    const existing = grouped.get(tx.category) || { amountIdr: 0, count: 0 };
+function migrateStoredTransactions(rawList) {
+  const today = getTodayIsoDate();
+  return rawList.filter((entry) => Boolean(entry && typeof entry === "object")).map((entry, idx) => {
+    const type = normalizeTransactionType(typeof entry.type === "string" ? entry.type : void 0);
+    const item = typeof entry.item === "string" && entry.item.trim() ? entry.item.trim() : "Transaksi";
+    const category = normalizeCategory(typeof entry.category === "string" ? entry.category : "", type);
+    const funding_source = normalizeFundingSource(
+      typeof entry.funding_source === "string" ? entry.funding_source : void 0
+    );
+    const amount_idr = Math.max(0, Math.round(Number(entry.amount_idr) || 0));
+    const date = normalizeIsoDate(typeof entry.date === "string" ? entry.date : void 0, today);
+    const confidence = normalizeConfidence(
+      typeof entry.confidence === "string" ? entry.confidence : void 0
+    );
+    const source = normalizeInputSource(typeof entry.source === "string" ? entry.source : void 0);
+    const notes = typeof entry.notes === "string" && entry.notes.trim() ? entry.notes.trim() : void 0;
+    const id = typeof entry.id === "string" && entry.id.trim() ? entry.id : `tx_migrated_${Date.now()}_${idx}`;
+    const createdAt = typeof entry.createdAt === "string" && entry.createdAt.trim() ? entry.createdAt : (/* @__PURE__ */ new Date()).toISOString();
+    return {
+      id,
+      type,
+      item,
+      category,
+      funding_source,
+      amount_idr,
+      date,
+      confidence,
+      source,
+      notes,
+      createdAt
+    };
+  });
+}
+function normalizeExtractedTransactions(rawList, source, todayIso = getTodayIsoDate()) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  return rawList.filter((item) => item && typeof item.item === "string" && item.item.trim().length > 0).map((raw, index) => {
+    const type = normalizeTransactionType(raw.type);
+    const amount = Math.max(0, Math.round(Number(raw.amount_idr) || 0));
+    const confidence = amount <= 0 ? "Perlu Cek" : normalizeConfidence(raw.confidence);
+    const trimmedNotes = typeof raw.notes === "string" ? raw.notes.trim() : "";
+    return {
+      id: `tx_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`,
+      type,
+      item: raw.item.trim(),
+      category: normalizeCategory(raw.category ?? "", type),
+      funding_source: normalizeFundingSource(raw.funding_source),
+      amount_idr: amount,
+      date: normalizeIsoDate(raw.date, todayIso),
+      confidence,
+      source,
+      notes: trimmedNotes || void 0,
+      createdAt: nowIso
+    };
+  });
+}
+function computeCategoryBreakdown(transactions) {
+  const expenses = transactions.filter((tx) => tx.type === "Pengeluaran");
+  const total = expenses.reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const grouped = /* @__PURE__ */ new Map();
+  for (const tx of expenses) {
+    const cat = normalizeCategory(tx.category, "Pengeluaran");
+    const existing = grouped.get(cat) ?? { amountIdr: 0, count: 0 };
     existing.amountIdr += tx.amount_idr;
     existing.count += 1;
-    grouped.set(tx.category, existing);
+    grouped.set(cat, existing);
   }
-  return Array.from(grouped.entries())
-    .map(([category, stats]) => ({
-      category,
-      amountIdr: stats.amountIdr,
-      count: stats.count,
-      sharePercent: total > 0 ? Math.round((stats.amountIdr / total) * 100) : 0,
-      color: CATEGORY_COLORS[category] || '#64748B',
-    }))
-    .sort((a, b) => b.amountIdr - a.amountIdr);
+  return Array.from(grouped.entries()).map(([category, stats]) => ({
+    category,
+    amountIdr: stats.amountIdr,
+    count: stats.count,
+    sharePercent: total > 0 ? Math.round(stats.amountIdr / total * 100) : 0,
+    color: CATEGORY_COLORS[category]
+  })).sort((a, b) => b.amountIdr - a.amountIdr);
 }
-
-export function computeKpiMetrics(transactions, todayIso = getTodayIsoDate()) {
-  const totalAmountIdr = transactions.reduce((sum, tx) => sum + tx.amount_idr, 0);
-  const todayAmountIdr = transactions
-    .filter((tx) => tx.date === todayIso)
-    .reduce((sum, tx) => sum + tx.amount_idr, 0);
+function computeKpiMetrics(transactions, todayIso = getTodayIsoDate()) {
+  const incomes = transactions.filter((tx) => tx.type === "Pemasukan");
+  const expenses = transactions.filter((tx) => tx.type === "Pengeluaran");
+  const totalIncomeIdr = incomes.reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const totalExpenseIdr = expenses.reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const netCashflowIdr = totalIncomeIdr - totalExpenseIdr;
+  const todayAmountIdr = expenses.filter((tx) => tx.date === todayIso).reduce((sum, tx) => sum + tx.amount_idr, 0);
   const transactionCount = transactions.length;
-  const averageAmountIdr = transactionCount > 0 ? Math.round(totalAmountIdr / transactionCount) : 0;
-  const needsReviewCount = transactions.filter((tx) => tx.confidence === 'Perlu Cek').length;
-  const top = computeCategoryBreakdown(transactions)[0];
-
+  const expenseCount = expenses.length;
+  const incomeCount = incomes.length;
+  const averageAmountIdr = expenseCount > 0 ? Math.round(totalExpenseIdr / expenseCount) : 0;
+  const needsReviewCount = transactions.filter((tx) => tx.confidence === "Perlu Cek").length;
+  const breakdown = computeCategoryBreakdown(transactions);
+  const top = breakdown[0];
   return {
-    totalAmountIdr,
+    totalIncomeIdr,
+    totalExpenseIdr,
+    netCashflowIdr,
+    totalAmountIdr: totalExpenseIdr,
     todayAmountIdr,
     transactionCount,
+    incomeCount,
+    expenseCount,
     averageAmountIdr,
-    topCategory: top
-      ? { name: top.category, amountIdr: top.amountIdr, sharePercent: top.sharePercent }
-      : { name: null, amountIdr: 0, sharePercent: 0 },
-    needsReviewCount,
+    topCategory: top ? {
+      name: top.category,
+      amountIdr: top.amountIdr,
+      sharePercent: top.sharePercent
+    } : {
+      name: null,
+      amountIdr: 0,
+      sharePercent: 0
+    },
+    needsReviewCount
   };
 }
-
-export function filterTransactions(transactions, filters) {
-  const query = (filters.search || '').trim().toLowerCase();
+function computeFundingSourceBreakdown(transactions) {
+  const totalCount = transactions.length;
+  const totalExpense = transactions.filter((tx) => tx.type === "Pengeluaran").reduce((sum, tx) => sum + tx.amount_idr, 0);
+  return FUNDING_SOURCES.map((fundingSource) => {
+    const items = transactions.filter((tx) => tx.funding_source === fundingSource);
+    const count = items.length;
+    const expenseAmountIdr = items.filter((tx) => tx.type === "Pengeluaran").reduce((sum, tx) => sum + tx.amount_idr, 0);
+    const incomeAmountIdr = items.filter((tx) => tx.type === "Pemasukan").reduce((sum, tx) => sum + tx.amount_idr, 0);
+    const amountIdr = expenseAmountIdr + incomeAmountIdr;
+    return {
+      fundingSource,
+      amountIdr,
+      expenseAmountIdr,
+      incomeAmountIdr,
+      count,
+      sharePercent: totalCount > 0 ? Math.round(count / totalCount * 100) : 0,
+      expenseSharePercent: totalExpense > 0 ? Math.round(expenseAmountIdr / totalExpense * 100) : 0,
+      color: FUNDING_SOURCE_COLORS[fundingSource]
+    };
+  }).sort((a, b) => b.count - a.count || b.expenseAmountIdr - a.expenseAmountIdr);
+}
+function filterLast7DaysTransactions(transactions, todayIso = getTodayIsoDate()) {
+  const parsedEnd = /* @__PURE__ */ new Date(`${todayIso}T00:00:00`);
+  const safeEnd = Number.isNaN(parsedEnd.getTime()) ? /* @__PURE__ */ new Date() : parsedEnd;
+  const startDateIso = offsetIsoDate(6, safeEnd);
+  const endDateIso = getTodayIsoDate(safeEnd);
+  const items = transactions.filter(
+    (tx) => tx.date >= startDateIso && tx.date <= endDateIso
+  );
+  return { items, startDateIso, endDateIso };
+}
+function computeWeeklySummary(transactions, todayIso = getTodayIsoDate()) {
+  const { items, startDateIso, endDateIso } = filterLast7DaysTransactions(transactions, todayIso);
+  const incomeIdr = items.filter((tx) => tx.type === "Pemasukan").reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const expenseIdr = items.filter((tx) => tx.type === "Pengeluaran").reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const netCashflowIdr = incomeIdr - expenseIdr;
+  const catBreakdown = computeCategoryBreakdown(items);
+  const topCat = catBreakdown[0];
+  const fundingBreakdown = computeFundingSourceBreakdown(items);
+  const topFunding = fundingBreakdown.find((f) => f.count > 0) ?? null;
+  let summaryText = "";
+  if (items.length === 0) {
+    summaryText = "Belum ada transaksi dalam 7 hari terakhir. Mulai catat pemasukan atau pengeluaran lewat menu Catat AI untuk melihat arus kas mingguan.";
+  } else {
+    const statusPhrase = netCashflowIdr > 0 ? `arus kas Anda surplus ${formatIdr(netCashflowIdr)}` : netCashflowIdr < 0 ? `pengeluaran melebihi pemasukan sebesar ${formatIdr(Math.abs(netCashflowIdr))}` : "pemasukan dan pengeluaran Anda seimbang";
+    const catPhrase = topCat ? ` Pos belanja terbesar minggu ini ada di ${topCat.category} (${formatIdr(topCat.amountIdr)} \xB7 ${topCat.sharePercent}%).` : "";
+    const fundingPhrase = topFunding ? ` Sumber dana paling sering dipakai adalah ${topFunding.fundingSource} (${topFunding.count} transaksi).` : "";
+    summaryText = `Dalam 7 hari terakhir (${formatShortDateId(startDateIso)}\u2013${formatShortDateId(endDateIso)}), ${statusPhrase}.${catPhrase}${fundingPhrase}`;
+  }
+  return {
+    startDateIso,
+    endDateIso,
+    incomeIdr,
+    expenseIdr,
+    netCashflowIdr,
+    transactionCount: items.length,
+    topExpenseCategory: topCat ? { name: topCat.category, amountIdr: topCat.amountIdr, sharePercent: topCat.sharePercent } : { name: null, amountIdr: 0, sharePercent: 0 },
+    topFundingSource: topFunding ? {
+      name: topFunding.fundingSource,
+      count: topFunding.count,
+      sharePercent: topFunding.sharePercent
+    } : { name: null, count: 0, sharePercent: 0 },
+    summaryText
+  };
+}
+function filterTransactions(transactions, filters) {
+  const query = filters.search.trim().toLowerCase();
   return transactions.filter((tx) => {
-    if (filters.category !== 'Semua' && tx.category !== filters.category) return false;
-    if (filters.source !== 'Semua' && tx.source !== filters.source) return false;
-    if (filters.onlyNeedsReview && tx.confidence !== 'Perlu Cek') return false;
+    if (filters.type !== "Semua" && tx.type !== filters.type) {
+      return false;
+    }
+    if (filters.category !== "Semua" && tx.category !== filters.category) {
+      return false;
+    }
+    if (filters.source !== "Semua" && tx.source !== filters.source) {
+      return false;
+    }
+    if (filters.fundingSource !== "Semua" && tx.funding_source !== filters.fundingSource) {
+      return false;
+    }
+    if (filters.onlyNeedsReview && tx.confidence !== "Perlu Cek") {
+      return false;
+    }
     if (query) {
-      const haystack = `${tx.item} ${tx.category} ${tx.source} ${tx.notes || ''}`.toLowerCase();
-      if (!haystack.includes(query)) return false;
+      const haystack = `${tx.item} ${tx.type} ${tx.category} ${tx.funding_source} ${tx.source} ${tx.notes ?? ""}`.toLowerCase();
+      if (!haystack.includes(query)) {
+        return false;
+      }
     }
     return true;
   });
 }
-
 function escapeCsvField(value) {
-  const raw = value === undefined || value === null ? '' : String(value);
+  const raw = value === void 0 || value === null ? "" : String(value);
   const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }
   return neutralized;
 }
-
-export function generateTransactionsCsv(transactions) {
-  const headers = ['Tanggal', 'Item Pengeluaran', 'Kategori', 'Nominal (IDR)', 'Sumber Input', 'Tingkat Keyakinan', 'Catatan'];
+function generateTransactionsCsv(transactions) {
+  const headers = [
+    "Tanggal",
+    "Tipe",
+    "Item Transaksi",
+    "Kategori",
+    "Sumber Dana",
+    "Nominal (IDR)",
+    "Sumber Input",
+    "Tingkat Keyakinan",
+    "Catatan"
+  ];
   const rows = transactions.map((tx) => [
     escapeCsvField(tx.date),
+    escapeCsvField(tx.type),
     escapeCsvField(tx.item),
     escapeCsvField(tx.category),
+    escapeCsvField(tx.funding_source),
     escapeCsvField(tx.amount_idr),
     escapeCsvField(tx.source),
     escapeCsvField(tx.confidence),
-    escapeCsvField(tx.notes || ''),
+    escapeCsvField(tx.notes ?? "")
   ]);
-  return '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+  return "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
 }
-
-export function buildLocalSummaryInsight(transactions) {
+function buildLocalSummaryInsight(transactions) {
   if (transactions.length === 0) {
-    return 'Belum ada pengeluaran tercatat. Mulai rekam suara, unggah foto struk, atau ketik catatan singkat untuk melihat ringkasan otomatis.';
+    return "Belum ada transaksi tercatat. Mulai rekam suara, unggah struk/bukti QRIS, atau ketik catatan singkat untuk melihat ringkasan otomatis.";
   }
   const metrics = computeKpiMetrics(transactions);
   const top = metrics.topCategory;
+  const cashflowClause = metrics.netCashflowIdr >= 0 ? `Arus kas bersih masih surplus ${formatIdr(metrics.netCashflowIdr)}.` : `Pengeluaran melampaui pemasukan sebesar ${formatIdr(Math.abs(metrics.netCashflowIdr))}.`;
   if (!top.name) {
-    return `Tercatat ${metrics.transactionCount} transaksi dengan total ${formatIdr(metrics.totalAmountIdr)}.`;
+    return `Tercatat ${metrics.transactionCount} transaksi dengan total pemasukan ${formatIdr(metrics.totalIncomeIdr)}. ${cashflowClause}`;
   }
-  const reviewSentence =
-    metrics.needsReviewCount > 0
-      ? ` Ada ${metrics.needsReviewCount} item bertanda Perlu Cek yang sebaiknya diverifikasi kembali.`
-      : ' Semua transaksi terdeteksi dengan keyakinan baik.';
-  return `Pengeluaran terbesar saat ini ada di kategori ${top.name} (${top.sharePercent}% dari total ${formatIdr(metrics.totalAmountIdr)}).${reviewSentence}`;
+  const reviewSentence = metrics.needsReviewCount > 0 ? ` Ada ${metrics.needsReviewCount} item bertanda Perlu Cek yang sebaiknya diverifikasi.` : "";
+  return `Pengeluaran terbesar ada di kategori ${top.name} (${top.sharePercent}% dari ${formatIdr(metrics.totalExpenseIdr)}). ${cashflowClause}${reviewSentence}`;
 }
+function computeDailySpending(transactions) {
+  const grouped = /* @__PURE__ */ new Map();
+  for (const tx of transactions) {
+    const current = grouped.get(tx.date) ?? { amountIdr: 0, incomeIdr: 0, count: 0 };
+    if (tx.type === "Pemasukan") {
+      current.incomeIdr += tx.amount_idr;
+    } else {
+      current.amountIdr += tx.amount_idr;
+    }
+    current.count += 1;
+    grouped.set(tx.date, current);
+  }
+  return Array.from(grouped.entries()).sort(([dateA], [dateB]) => dateA.localeCompare(dateB)).map(([date, stats]) => ({
+    date,
+    label: formatShortDateId(date),
+    amountIdr: stats.amountIdr,
+    incomeIdr: stats.incomeIdr,
+    count: stats.count
+  }));
+}
+function computeSourceBreakdown(transactions) {
+  const totalCount = transactions.length;
+  const totalAmount = transactions.reduce((sum, tx) => sum + tx.amount_idr, 0);
+  const sources = ["Suara", "Struk", "Teks"];
+  return sources.map((source) => {
+    const items = transactions.filter((tx) => tx.source === source);
+    const count = items.length;
+    const amountIdr = items.reduce((sum, tx) => sum + tx.amount_idr, 0);
+    return {
+      source,
+      amountIdr,
+      count,
+      sharePercent: totalCount > 0 ? Math.round(count / totalCount * 100) : 0,
+      amountSharePercent: totalAmount > 0 ? Math.round(amountIdr / totalAmount * 100) : 0
+    };
+  });
+}
+function getIndonesianGreeting(hour = (/* @__PURE__ */ new Date()).getHours()) {
+  if (hour >= 4 && hour < 11) return "Selamat Pagi";
+  if (hour >= 11 && hour < 15) return "Selamat Siang";
+  if (hour >= 15 && hour < 18) return "Selamat Sore";
+  return "Selamat Malam";
+}
+function buildDetailedFinancialObservations(transactions) {
+  if (transactions.length === 0) {
+    return [
+      "Belum ada data transaksi untuk dianalisis. Tambahkan catatan pertama lewat menu Catat AI."
+    ];
+  }
+  const metrics = computeKpiMetrics(transactions);
+  const fundingStats = computeFundingSourceBreakdown(transactions);
+  const daily = computeDailySpending(transactions);
+  const observations = [];
+  if (metrics.topCategory.name) {
+    observations.push(
+      `Pos belanja terbesar adalah ${metrics.topCategory.name} sebesar ${formatIdr(metrics.topCategory.amountIdr)} (${metrics.topCategory.sharePercent}% dari total pengeluaran).`
+    );
+  }
+  const topFunding = fundingStats.find((f) => f.count > 0);
+  if (topFunding) {
+    observations.push(
+      `Sumber dana paling sering digunakan adalah ${topFunding.fundingSource} (${topFunding.count} transaksi \xB7 ${topFunding.sharePercent}%).`
+    );
+  }
+  const expenseDays = daily.filter((d) => d.amountIdr > 0);
+  if (expenseDays.length > 0) {
+    const peakDay = [...expenseDays].sort((a, b) => b.amountIdr - a.amountIdr)[0];
+    observations.push(
+      `Pengeluaran harian tertinggi terjadi pada ${formatDateId(peakDay.date)} sebesar ${formatIdr(peakDay.amountIdr)}.`
+    );
+  }
+  if (metrics.totalIncomeIdr > 0) {
+    const ratio = Math.round(metrics.totalExpenseIdr / metrics.totalIncomeIdr * 100);
+    observations.push(
+      `Rasio pengeluaran terhadap pemasukan saat ini berada di angka ${ratio}% (arus kas bersih ${formatSignedIdr(metrics.netCashflowIdr)}).`
+    );
+  }
+  return observations;
+}
+export {
+  buildDetailedFinancialObservations,
+  buildLocalSummaryInsight,
+  computeCategoryBreakdown,
+  computeDailySpending,
+  computeFundingSourceBreakdown,
+  computeKpiMetrics,
+  computeSourceBreakdown,
+  computeWeeklySummary,
+  filterLast7DaysTransactions,
+  filterTransactions,
+  formatCompactIdr,
+  formatDateId,
+  formatDuration,
+  formatIdr,
+  formatShortDateId,
+  formatSignedIdr,
+  generateTransactionsCsv,
+  getCategoriesForType,
+  getIndonesianGreeting,
+  getTodayIsoDate,
+  migrateStoredTransactions,
+  normalizeCategory,
+  normalizeConfidence,
+  normalizeExtractedTransactions,
+  normalizeFundingSource,
+  normalizeInputSource,
+  normalizeIsoDate,
+  normalizeTransactionType,
+  offsetIsoDate
+};

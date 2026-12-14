@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -45,13 +45,29 @@ ALLOWED_AUDIO_MIMES = {
 }
 
 
-class ExpenseCategory(str, Enum):
+class TransactionType(str, Enum):
+    PENGELUARAN = "Pengeluaran"
+    PEMASUKAN = "Pemasukan"
+
+
+class TransactionCategory(str, Enum):
     MAKANAN_MINUMAN = "Makanan & Minuman"
     TRANSPORTASI = "Transportasi"
     BELANJA_HARIAN = "Belanja Harian"
     TAGIHAN_UTILITAS = "Tagihan & Utilitas"
     HIBURAN_GAYA_HIDUP = "Hiburan & Gaya Hidup"
     PRODUKTIVITAS_LAINNYA = "Produktivitas & Lainnya"
+    GAJI_FREELANCE = "Gaji & Freelance"
+    KIRIMAN_UANG_SAKU = "Kiriman & Uang Saku"
+    PENJUALAN_BISNIS = "Penjualan & Bisnis"
+    LAINNYA = "Lainnya"
+
+
+class FundingSource(str, Enum):
+    TUNAI = "Tunai"
+    QRIS_EWALLET = "QRIS / E-Wallet"
+    TRANSFER_BANK = "Transfer Bank"
+    KARTU_DEBIT_KREDIT = "Kartu Debit/Kredit"
 
 
 class ConfidenceLevel(str, Enum):
@@ -61,18 +77,26 @@ class ConfidenceLevel(str, Enum):
 
 
 class ExtractedTransaction(BaseModel):
+    type: TransactionType = Field(
+        default=TransactionType.PENGELUARAN,
+        description="Jenis transaksi: Pengeluaran atau Pemasukan.",
+    )
     item: str = Field(
         ...,
-        description="Nama item atau deskripsi singkat pengeluaran dalam bahasa Indonesia.",
+        description="Nama item, merchant, atau deskripsi singkat transaksi dalam bahasa Indonesia.",
     )
-    category: ExpenseCategory = Field(
+    category: TransactionCategory = Field(
         ...,
-        description="Kategori pengeluaran sesuai daftar enum yang ditentukan.",
+        description="Kategori transaksi sesuai daftar enum yang ditentukan.",
+    )
+    funding_source: FundingSource = Field(
+        default=FundingSource.TUNAI,
+        description="Sumber dana / metode pembayaran transaksi.",
     )
     amount_idr: int = Field(
         ...,
         ge=0,
-        description="Nominal pengeluaran dalam Rupiah (bilangan bulat positif).",
+        description="Nominal transaksi dalam Rupiah (bilangan bulat positif).",
     )
     date: str = Field(
         ...,
@@ -91,11 +115,11 @@ class ExtractedTransaction(BaseModel):
 class ExpenseExtractionResult(BaseModel):
     transactions: List[ExtractedTransaction] = Field(
         default_factory=list,
-        description="Daftar seluruh transaksi pengeluaran yang diekstrak dari input.",
+        description="Daftar seluruh transaksi pengeluaran dan/atau pemasukan yang diekstrak dari input.",
     )
     summary_insight: str = Field(
         ...,
-        description="Ringkasan singkat 1-2 kalimat bahasa Indonesia tentang pola pengeluaran.",
+        description="Ringkasan singkat 1-2 kalimat bahasa Indonesia tentang transaksi yang dicatat.",
     )
 
 
@@ -110,29 +134,112 @@ class AnalyzeApiResponse(BaseModel):
     source: str
 
 
+class ClientTransactionPayload(BaseModel):
+    type: Optional[str] = "Pengeluaran"
+    item: str = Field(..., max_length=160)
+    category: str = Field(..., max_length=80)
+    funding_source: Optional[str] = "Tunai"
+    amount_idr: int = Field(..., ge=0)
+    date: str = Field(..., max_length=20)
+    source: Optional[str] = "Teks"
+    confidence: Optional[str] = "Tinggi"
+
+
+class WeeklySummaryRequest(BaseModel):
+    transactions: List[ClientTransactionPayload] = Field(default_factory=list, max_length=200)
+    startDate: Optional[str] = None
+    endDate: Optional[str] = None
+
+
+class WeeklySummaryResponse(BaseModel):
+    summary: str
+
+
+class AnalyticsChatRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=600)
+    transactions: List[ClientTransactionPayload] = Field(default_factory=list, max_length=200)
+    today: Optional[str] = None
+
+
+class AnalyticsChatResponse(BaseModel):
+    answer: str
+
+
 def resolve_today_iso(raw_today: Optional[str]) -> str:
     if raw_today and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_today.strip()):
         return raw_today.strip()
     return date.today().isoformat()
 
 
+def format_idr_server(amount: int) -> str:
+    sign = "-" if amount < 0 else ""
+    formatted = f"{abs(amount):,}".replace(",", ".")
+    return f"{sign}Rp {formatted}"
+
+
 def build_system_instruction(today_iso: str) -> str:
     return "\n".join(
         [
-            "Kamu adalah asisten pencatat pengeluaran harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.",
-            f"Tanggal hari ini adalah {today_iso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna atau struk tidak menyebutkan tanggal.",
-            "Tugasmu: Ekstrak SEMUA transaksi pengeluaran dari input (rekaman suara bahasa Indonesia santai, foto struk belanja/restoran, atau catatan teks bebas) menjadi JSON terstruktur sesuai skema.",
+            "Kamu adalah asisten pencatat keuangan harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.",
+            f"Tanggal hari ini adalah {today_iso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna, struk, atau screenshot tidak menyebutkan tanggal.",
+            "Tugasmu: Ekstrak SEMUA transaksi (baik Pengeluaran maupun Pemasukan) dari input (rekaman suara bahasa Indonesia santai, foto struk kertas, screenshot bukti bayar digital, atau catatan teks bebas) menjadi JSON terstruktur sesuai skema.",
+            "ATURAN TIPE TRANSAKSI (type):",
+            '- WAJIB "Pengeluaran" atau "Pemasukan". Satu kalimat dapat mengandung pemasukan dan pengeluaran sekaligus.',
+            '- Kategori Pengeluaran: "Makanan & Minuman", "Transportasi", "Belanja Harian", "Tagihan & Utilitas", "Hiburan & Gaya Hidup", "Produktivitas & Lainnya".',
+            '- Kategori Pemasukan: "Gaji & Freelance", "Kiriman & Uang Saku", "Penjualan & Bisnis", "Lainnya".',
+            "ATURAN SUMBER DANA (funding_source):",
+            '- WAJIB salah satu dari: "Tunai", "QRIS / E-Wallet", "Transfer Bank", "Kartu Debit/Kredit".',
+            '- Inferensi dari konteks: cash/warung/parkir -> "Tunai"; QRIS/GoPay/OVO/DANA/ShopeePay -> "QRIS / E-Wallet"; BCA/Mandiri/BRI/BNI/SeaBank/transfer/m-banking -> "Transfer Bank"; kartu debit/kredit/EDC -> "Kartu Debit/Kredit". Default "Tunai" jika tidak disebutkan.',
             "Pahami istilah harga & slang uang Indonesia secara akurat:",
             '- "rb", "ribu", "k" = x1.000 (contoh: 18rb = 18000, 35k = 35000)',
             '- "seceng" = 1000, "goceng" = 5000, "ceban" = 10000, "noban" = 20000, "gocap" = 50000',
             '- "jt", "juta" = x1.000.000, "setengah juta" = 500000',
-            '- Pecah beberapa pengeluaran dalam satu kalimat menjadi entri terpisah (contoh: "ayam geprek 18rb, es teh goceng, parkir 2rb" -> 3 transaksi).',
-            "- Untuk foto struk: ekstrak item belanja atau total transaksi secara akurat tanpa menghitung ganda subtotal dan grand total.",
-            '- Kategori WAJIB salah satu dari: "Makanan & Minuman", "Transportasi", "Belanja Harian", "Tagihan & Utilitas", "Hiburan & Gaya Hidup", "Produktivitas & Lainnya".',
-            '- Setel confidence ke "Perlu Cek" apabila foto struk buram/terpotong, suara kurang jelas, atau nominal ambigu, dan tulis alasan singkat di notes.',
+            "- Untuk foto struk kertas: ekstrak item belanja atau total transaksi akurat tanpa menghitung ganda subtotal dan grand total.",
+            "- Untuk screenshot bukti bayar digital (QRIS, GoPay, OVO, DANA, ShopeePay, SeaBank, BCA/Mandiri/BRI/BNI m-banking): deteksi merchant/penerima, tanggal, metode pembayaran (funding_source), tipe transaksi, dan pisahkan/catat biaya admin bila tertera terpisah.",
+            '- Setel confidence ke "Perlu Cek" apabila foto/screenshot buram/terpotong, suara kurang jelas, atau nominal ambigu, dan tulis alasan singkat di notes.',
             "- Tulis summary_insight 1-2 kalimat bahasa Indonesia yang padat dan informatif.",
         ]
     )
+
+
+def build_server_aggregates(transactions: List[ClientTransactionPayload]) -> Dict:
+    total_income = 0
+    total_expense = 0
+    income_count = 0
+    expense_count = 0
+    expense_by_category: Dict[str, int] = {}
+    income_by_category: Dict[str, int] = {}
+    by_funding_source: Dict[str, Dict[str, int]] = {}
+
+    for tx in transactions:
+        tx_type = "Pemasukan" if tx.type == "Pemasukan" else "Pengeluaran"
+        fs = tx.funding_source or "Tunai"
+        if fs not in by_funding_source:
+            by_funding_source[fs] = {"count": 0, "expense": 0, "income": 0}
+        by_funding_source[fs]["count"] += 1
+
+        if tx_type == "Pemasukan":
+            total_income += tx.amount_idr
+            income_count += 1
+            income_by_category[tx.category] = income_by_category.get(tx.category, 0) + tx.amount_idr
+            by_funding_source[fs]["income"] += tx.amount_idr
+        else:
+            total_expense += tx.amount_idr
+            expense_count += 1
+            expense_by_category[tx.category] = expense_by_category.get(tx.category, 0) + tx.amount_idr
+            by_funding_source[fs]["expense"] += tx.amount_idr
+
+    return {
+        "total_transactions": len(transactions),
+        "total_income_idr": total_income,
+        "total_expense_idr": total_expense,
+        "net_cashflow_idr": total_income - total_expense,
+        "income_count": income_count,
+        "expense_count": expense_count,
+        "expense_by_category": expense_by_category,
+        "income_by_category": income_by_category,
+        "by_funding_source": by_funding_source,
+    }
 
 
 def get_gemini_client() -> genai.Client:
@@ -178,12 +285,7 @@ def parse_structured_response(response) -> ExpenseExtractionResult:
         ) from exc
 
 
-def generate_expense_structured(client: genai.Client, contents, today_iso: str):
-    config = genai_types.GenerateContentConfig(
-        system_instruction=build_system_instruction(today_iso),
-        response_mime_type="application/json",
-        response_schema=ExpenseExtractionResult,
-    )
+def generate_with_fallback(client: genai.Client, contents, config: genai_types.GenerateContentConfig):
     last_exc: Optional[Exception] = None
     for model_name in (PRIMARY_MODEL, FALLBACK_MODEL):
         try:
@@ -201,6 +303,15 @@ def generate_expense_structured(client: genai.Client, contents, today_iso: str):
     if last_exc:
         raise last_exc
     raise RuntimeError("No Gemini model succeeded")
+
+
+def generate_expense_structured(client: genai.Client, contents, today_iso: str):
+    config = genai_types.GenerateContentConfig(
+        system_instruction=build_system_instruction(today_iso),
+        response_mime_type="application/json",
+        response_schema=ExpenseExtractionResult,
+    )
+    return generate_with_fallback(client, contents, config)
 
 
 def handle_gemini_exception(exc: Exception) -> HTTPException:
@@ -227,7 +338,7 @@ def handle_gemini_exception(exc: Exception) -> HTTPException:
         )
     return HTTPException(
         status_code=500,
-        detail="Terjadi kendala saat menganalisis pengeluaran dengan Gemini API. Silakan coba kembali.",
+        detail="Terjadi kendala saat menganalisis data dengan Gemini API. Silakan coba kembali.",
     )
 
 
@@ -274,10 +385,9 @@ def normalize_image_mime(content_type: Optional[str], filename: Optional[str]) -
 
 app = FastAPI(
     title="Spendly Multimodal Expense API",
-    version="1.0.0",
+    version="2.0.0",
 )
 
-# Restrict CORS to local Vite dev origins when running separately; same-origin on Cloud Run
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -310,7 +420,7 @@ async def analyze_text(payload: AnalyzeTextRequest):
     if not cleaned_text:
         raise HTTPException(
             status_code=400,
-            detail="Catatan pengeluaran tidak boleh kosong.",
+            detail="Catatan transaksi tidak boleh kosong.",
         )
 
     today_iso = resolve_today_iso(payload.today)
@@ -319,7 +429,7 @@ async def analyze_text(payload: AnalyzeTextRequest):
     try:
         response = generate_expense_structured(
             client,
-            f'Catatan pengeluaran pengguna:\n"{cleaned_text}"',
+            f'Catatan transaksi pengguna (pisahkan setiap item Pengeluaran maupun Pemasukan dan tentukan funding_source secara tepat):\n"{cleaned_text}"',
             today_iso,
         )
         extracted = parse_structured_response(response)
@@ -347,31 +457,30 @@ async def analyze_receipt(
 
     raw_bytes = await file.read()
     if not raw_bytes:
-        raise HTTPException(status_code=400, detail="File foto struk kosong.")
+        raise HTTPException(status_code=400, detail="File foto struk/bukti bayar kosong.")
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
-            detail="Ukuran gambar struk terlalu besar (maksimal 10 MB).",
+            detail="Ukuran gambar terlalu besar (maksimal 10 MB).",
         )
 
-    # Validate actual image bytes using Pillow
     try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             img.verify()
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(
             status_code=400,
-            detail="File yang diunggah bukan gambar valid atau rusak. Pilih foto struk yang jelas.",
+            detail="File yang diunggah bukan gambar valid atau rusak. Pilih gambar yang jelas.",
         ) from exc
 
     today_iso = resolve_today_iso(today)
     safe_note = (note or "").strip()[:500]
-    prompt = (
-        f'Baca dan ekstrak semua item pengeluaran dari foto struk ini. Catatan tambahan pengguna: "{safe_note}". '
-        'Tandai confidence "Perlu Cek" bila tulisan atau angka tampak buram.'
-        if safe_note
-        else 'Baca dan ekstrak semua item pengeluaran dari foto struk ini secara akurat. Tandai confidence "Perlu Cek" bila tulisan atau angka buram.'
+    base_prompt = (
+        "Baca dan ekstrak semua transaksi dari gambar ini (baik struk kertas belanja/restoran maupun screenshot bukti bayar digital QRIS, GoPay, OVO, DANA, ShopeePay, SeaBank, atau m-banking BCA/Mandiri/BRI/BNI). "
+        "Deteksi merchant/penerima, tanggal, tipe (Pengeluaran atau Pemasukan), metode pembayaran (funding_source), serta pisahkan atau catat biaya admin bila tertera terpisah. "
+        'Tandai confidence "Perlu Cek" bila tulisan atau angka buram/terpotong.'
     )
+    prompt = f'{base_prompt}\nCatatan tambahan pengguna: "{safe_note}".' if safe_note else base_prompt
 
     client = get_gemini_client()
     try:
@@ -423,8 +532,8 @@ async def analyze_audio(
             [
                 genai_types.Part.from_bytes(data=raw_bytes, mime_type=mime_type),
                 (
-                    "Dengarkan rekaman suara bahasa Indonesia ini, pecah setiap item pengeluaran menjadi entri terpisah, "
-                    "konversi istilah slang harga (rb, goceng, ceban, dll) ke Rupiah, "
+                    "Dengarkan rekaman suara bahasa Indonesia ini, pecah setiap item Pengeluaran maupun Pemasukan menjadi entri terpisah, "
+                    "inferensikan funding_source dari konteks, konversi istilah slang harga (rb, goceng, ceban, dll) ke Rupiah, "
                     'dan tandai confidence "Perlu Cek" jika audio kurang jelas.'
                 ),
             ],
@@ -436,6 +545,107 @@ async def analyze_audio(
             summary_insight=extracted.summary_insight,
             source="Suara",
         )
+    except (genai_errors.APIError, Exception) as exc:
+        raise handle_gemini_exception(exc) from exc
+
+
+@app.post("/api/summary/weekly", response_model=WeeklySummaryResponse)
+async def weekly_summary(payload: WeeklySummaryRequest):
+    if not payload.transactions:
+        return WeeklySummaryResponse(
+            summary="Belum ada transaksi dalam 7 hari terakhir. Mulai catat pemasukan atau pengeluaran lewat menu Catat AI agar Spendly dapat merangkum arus kas mingguan Anda."
+        )
+
+    start_date = resolve_today_iso(payload.startDate)
+    end_date = resolve_today_iso(payload.endDate)
+    stats = build_server_aggregates(payload.transactions)
+    serialized = [tx.model_dump() for tx in payload.transactions]
+
+    client = get_gemini_client()
+    config = genai_types.GenerateContentConfig(
+        system_instruction=(
+            "Kamu adalah analis keuangan pribadi Spendly. Jawab dalam bahasa Indonesia natural, ringkas, profesional, "
+            "tanpa simbol markdown (*, #, -), dan selalu gunakan angka Rupiah tepat sesuai data terverifikasi yang diberikan."
+        )
+    )
+    prompt = "\n\n".join(
+        [
+            f"Periode 7 hari terakhir: {start_date} s/d {end_date}.",
+            "Ringkasan angka terverifikasi (WAJIB gunakan angka persis ini):",
+            json.dumps(stats, ensure_ascii=False),
+            "Daftar transaksi 7 hari terakhir:",
+            json.dumps(serialized, ensure_ascii=False),
+            "Tulis tepat 2 kalimat bahasa Indonesia natural yang membandingkan pemasukan vs pengeluaran 7 hari terakhir, menyoroti kategori pengeluaran terbesar serta sumber dana paling sering dipakai, tanpa markdown atau bullet.",
+        ]
+    )
+
+    try:
+        response = generate_with_fallback(client, prompt, config)
+        summary_text = re.sub(r"\s+", " ", (getattr(response, "text", None) or "").strip())
+        if not summary_text:
+            raise HTTPException(status_code=502, detail="Respons ringkasan AI kosong.")
+        return WeeklySummaryResponse(summary=summary_text)
+    except (genai_errors.APIError, Exception) as exc:
+        raise handle_gemini_exception(exc) from exc
+
+
+@app.post("/api/chat/analytics", response_model=AnalyticsChatResponse)
+async def chat_analytics(payload: AnalyticsChatRequest):
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Pertanyaan tidak boleh kosong.")
+
+    if not payload.transactions:
+        return AnalyticsChatResponse(
+            answer="Belum ada data transaksi tersimpan untuk dianalisis. Silakan catat beberapa pemasukan atau pengeluaran di halaman Catat AI terlebih dahulu."
+        )
+
+    today_iso = resolve_today_iso(payload.today)
+    stats = build_server_aggregates(payload.transactions)
+    serialized = [tx.model_dump() for tx in payload.transactions]
+
+    header = "\n".join(
+        [
+            f"Tanggal hari ini: {today_iso}",
+            f"Total Pemasukan: {format_idr_server(stats['total_income_idr'])} ({stats['income_count']} transaksi)",
+            f"Total Pengeluaran: {format_idr_server(stats['total_expense_idr'])} ({stats['expense_count']} transaksi)",
+            f"Arus Kas Bersih: {format_idr_server(stats['net_cashflow_idr'])}",
+        ]
+    )
+
+    client = get_gemini_client()
+    config = genai_types.GenerateContentConfig(
+        system_instruction="\n".join(
+            [
+                'Kamu adalah "Tanya Spendly", asisten analitik keuangan pribadi berbahasa Indonesia yang menjawab pertanyaan berdasarkan data transaksi milik pengguna sendiri.',
+                "ATURAN KETAT:",
+                "1. Jawab HANYA berdasarkan data transaksi dan ringkasan terverifikasi yang diberikan. Jangan pernah mengarang angka.",
+                "2. Selalu sertakan angka Rupiah konkret (misal Rp 142.000) dan jumlah transaksi bila relevan.",
+                "3. Gunakan bahasa Indonesia natural, ramah, ringkas, dan mudah dipindai.",
+                '4. Jika merinci poin, gunakan awalan "- " di baris baru (maksimal 4 poin) dan hindari heading markdown (#).',
+                "5. Jika kategori/sumber dana yang ditanyakan tidak tercatat, sebutkan dengan jelas bahwa nilainya Rp 0.",
+            ]
+        )
+    )
+    prompt = "\n".join(
+        [
+            "RINGKASAN TERVERIFIKASI SERVER:",
+            header,
+            json.dumps(stats, ensure_ascii=False),
+            "",
+            "DAFTAR TRANSAKSI PENGGUNA:",
+            json.dumps(serialized, ensure_ascii=False),
+            "",
+            f'PERTANYAAN PENGGUNA: "{question}"',
+        ]
+    )
+
+    try:
+        response = generate_with_fallback(client, prompt, config)
+        answer_text = (getattr(response, "text", None) or "").strip()
+        if not answer_text:
+            raise HTTPException(status_code=502, detail="Respons Tanya Spendly kosong.")
+        return AnalyticsChatResponse(answer=answer_text)
     except (genai_errors.APIError, Exception) as exc:
         raise handle_gemini_exception(exc) from exc
 

@@ -9,18 +9,54 @@ import { GoogleGenAI, Type } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolvePort(): number {
+  const portFlagIndex = process.argv.indexOf('--port');
+  if (portFlagIndex !== -1 && process.argv[portFlagIndex + 1]) {
+    const cliPort = Number(process.argv[portFlagIndex + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0) {
+      return cliPort;
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  if (Number.isInteger(envPort) && envPort > 0) {
+    return envPort;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort();
 const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_MODEL = 'gemini-4-hydrogen';
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const ALLOWED_CATEGORIES = [
+const ALLOWED_TYPES = ['Pengeluaran', 'Pemasukan'];
+
+const ALLOWED_EXPENSE_CATEGORIES = [
   'Makanan & Minuman',
   'Transportasi',
   'Belanja Harian',
   'Tagihan & Utilitas',
   'Hiburan & Gaya Hidup',
   'Produktivitas & Lainnya',
+];
+
+const ALLOWED_INCOME_CATEGORIES = [
+  'Gaji & Freelance',
+  'Kiriman & Uang Saku',
+  'Penjualan & Bisnis',
+  'Lainnya',
+];
+
+const ALLOWED_CATEGORIES = [
+  ...ALLOWED_EXPENSE_CATEGORIES,
+  ...ALLOWED_INCOME_CATEGORIES,
+];
+
+const ALLOWED_FUNDING_SOURCES = [
+  'Tunai',
+  'QRIS / E-Wallet',
+  'Transfer Bank',
+  'Kartu Debit/Kredit',
 ];
 
 const ALLOWED_CONFIDENCE = ['Tinggi', 'Sedang', 'Perlu Cek'];
@@ -58,21 +94,46 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatIdrServer(amount: number): string {
+  const rounded = Math.round(Number.isFinite(amount) ? amount : 0);
+  const abs = Math.abs(rounded);
+  const formatted = `Rp ${new Intl.NumberFormat('id-ID').format(abs)}`;
+  return rounded < 0 ? `-${formatted}` : formatted;
+}
+
 function buildSystemInstruction(todayIso: string): string {
   return [
-    'Kamu adalah asisten pencatat pengeluaran harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.',
-    `Tanggal hari ini adalah ${todayIso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna atau struk tidak menyebutkan tanggal.`,
-    'Tugasmu: Ekstrak SEMUA transaksi pengeluaran dari input (rekaman suara bahasa Indonesia santai, foto struk belanja/restoran, atau catatan teks bebas) menjadi daftar objek JSON terstruktur.',
-    'Pahami istilah harga & slang uang Indonesia dengan akurat:',
+    'Kamu adalah asisten pencatat keuangan harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.',
+    `Tanggal hari ini adalah ${todayIso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna, struk, atau screenshot tidak menyebutkan tanggal.`,
+    'Tugasmu: Ekstrak SEMUA transaksi (baik Pengeluaran maupun Pemasukan) dari input (rekaman suara bahasa Indonesia santai, foto struk kertas, screenshot bukti bayar digital, atau catatan teks bebas) menjadi daftar objek JSON terstruktur.',
+    '',
+    'ATURAN TIPE TRANSAKSI (`type`):',
+    '- WAJIB salah satu dari: "Pengeluaran" atau "Pemasukan".',
+    '- Pengguna dapat menyebutkan pemasukan dan pengeluaran sekaligus dalam satu kalimat/audio (contoh: "Dapat kiriman 500rb, terus beli ayam geprek 18rb dan parkir 2rb" -> 1 baris Pemasukan dan 2 baris Pengeluaran).',
+    '- Tanda pemasukan: gaji, honor, freelance, transfer masuk, kiriman, uang saku, cashback/refund besar, omzet, penjualan, hasil bisnis, bonus.',
+    '- Untuk `type = "Pengeluaran"`, pilih kategori dari: "Makanan & Minuman", "Transportasi", "Belanja Harian", "Tagihan & Utilitas", "Hiburan & Gaya Hidup", "Produktivitas & Lainnya".',
+    '- Untuk `type = "Pemasukan"`, pilih kategori dari: "Gaji & Freelance", "Kiriman & Uang Saku", "Penjualan & Bisnis", "Lainnya".',
+    '',
+    'ATURAN SUMBER DANA (`funding_source`):',
+    '- WAJIB salah satu dari: "Tunai", "QRIS / E-Wallet", "Transfer Bank", "Kartu Debit/Kredit".',
+    '- Inferensi otomatis dari konteks: cash/tunai/parkir/warung tanpa disebut e-wallet -> "Tunai"; QRIS/GoPay/OVO/DANA/ShopeePay/LinkAja -> "QRIS / E-Wallet"; transfer/BCA/Mandiri/BRI/BNI/SeaBank/Jago/BI-FAST/m-banking/VA -> "Transfer Bank"; kartu debit/kredit/gesek/EDC/Visa/Mastercard -> "Kartu Debit/Kredit".',
+    '- Jika tidak disebutkan dan tidak ada petunjuk metode pembayaran, default ke "Tunai".',
+    '',
+    'PAHAMI SLANG HARGA INDONESIA:',
     '- "rb", "ribu", "k" = x1.000 (contoh: 18rb = 18000, 35k = 35000)',
     '- "seceng" = 1000, "goceng" = 5000, "ceban" = 10000, "noban" = 20000, "gocap" = 50000, "cepek" = 100 atau 100000 sesuai konteks',
     '- "jt", "juta" = x1.000.000, "setengah juta" = 500000',
-    '- Pecah beberapa pengeluaran dalam satu kalimat menjadi item terpisah (misal: "ayam geprek 18rb, es teh goceng, parkir 2rb" -> 3 transaksi terpisah).',
-    '- Untuk struk retail/restoran: ekstrak setiap item utama secara ringkas atau total tagihan yang akurat (jangan menghitung ganda subtotal dan grand total; sertakan pajak/PPN secara wajar bila ada).',
-    '- Kategori WAJIB salah satu dari: "Makanan & Minuman", "Transportasi", "Belanja Harian", "Tagihan & Utilitas", "Hiburan & Gaya Hidup", "Produktivitas & Lainnya".',
-    '- Nominal `amount_idr` harus berupa bilangan bulat positif dalam Rupiah (tanpa titik, koma, atau simbol Rp).',
-    '- Tingkat keyakinan `confidence` WAJIB salah satu dari "Tinggi", "Sedang", atau "Perlu Cek". Setel ke "Perlu Cek" jika audio kurang jelas, foto struk buram/terpotong, atau nominal ambigu, lalu beri penjelasan singkat pada `notes`.',
-    '- Isi `summary_insight` dengan 1-2 kalimat bahasa Indonesia yang natural, padat, dan membantu merangkum pola pengeluaran dari input ini.',
+    '- Pecah beberapa transaksi dalam satu kalimat menjadi item terpisah.',
+    '',
+    'ATURAN FOTO STRUK KERTAS & SCREENSHOT BUKTI BAYAR DIGITAL (QRIS, E-WALLET, M-BANKING):',
+    '- Jika gambar adalah struk retail/restoran: ekstrak item utama atau total belanja akurat (jangan menghitung ganda subtotal dan grand total).',
+    '- Jika gambar adalah screenshot bukti bayar digital (QRIS, GoPay, OVO, DANA, ShopeePay, SeaBank, BCA/Mandiri/BRI/BNI m-banking): deteksi nama merchant atau penerima, tanggal transaksi, tipe transaksi (Pengeluaran atau Pemasukan jika transfer masuk), dan metode pembayaran (`funding_source`).',
+    '- Jika ada biaya admin / biaya transfer / biaya layanan yang tertera terpisah (misal Rp 2.500 atau Rp 6.500): pisahkan menjadi baris transaksi sendiri (atau catat rincian biaya admin pada `notes` jika nominalnya menyatu dan tidak mungkin dipisah) agar total tidak terhitung ganda.',
+    '',
+    'ATURAN OUTPUT & KEYAKINAN:',
+    '- Nominal `amount_idr` harus bilangan bulat positif dalam Rupiah (tanpa titik, koma, atau simbol Rp).',
+    '- `confidence` WAJIB salah satu dari "Tinggi", "Sedang", atau "Perlu Cek". Setel "Perlu Cek" bila audio kurang jelas, foto/screenshot buram/terpotong, atau nominal ambigu, lalu jelaskan alasannya di `notes`.',
+    '- Isi `summary_insight` dengan 1-2 kalimat bahasa Indonesia natural yang merangkum arus kas atau pola transaksi dari input ini.',
   ].join('\n');
 }
 
@@ -81,22 +142,32 @@ const EXPENSE_RESPONSE_SCHEMA = {
   properties: {
     transactions: {
       type: Type.ARRAY,
-      description: 'Daftar transaksi pengeluaran yang berhasil diekstrak.',
+      description: 'Daftar transaksi pengeluaran dan/atau pemasukan yang berhasil diekstrak.',
       items: {
         type: Type.OBJECT,
         properties: {
+          type: {
+            type: Type.STRING,
+            enum: ALLOWED_TYPES,
+            description: 'Jenis transaksi: Pengeluaran atau Pemasukan.',
+          },
           item: {
             type: Type.STRING,
-            description: 'Nama item atau deskripsi pengeluaran singkat dalam bahasa Indonesia.',
+            description: 'Nama item, merchant, atau deskripsi transaksi singkat dalam bahasa Indonesia.',
           },
           category: {
             type: Type.STRING,
             enum: ALLOWED_CATEGORIES,
-            description: 'Kategori pengeluaran.',
+            description: 'Kategori transaksi sesuai tipenya.',
+          },
+          funding_source: {
+            type: Type.STRING,
+            enum: ALLOWED_FUNDING_SOURCES,
+            description: 'Sumber dana atau metode pembayaran transaksi.',
           },
           amount_idr: {
             type: Type.INTEGER,
-            description: 'Nominal pengeluaran dalam Rupiah (bilangan bulat positif).',
+            description: 'Nominal transaksi dalam Rupiah (bilangan bulat positif).',
           },
           date: {
             type: Type.STRING,
@@ -109,19 +180,124 @@ const EXPENSE_RESPONSE_SCHEMA = {
           },
           notes: {
             type: Type.STRING,
-            description: 'Catatan verifikasi singkat opsional.',
+            description: 'Catatan verifikasi singkat opsional (misal rincian biaya admin atau bagian buram).',
           },
         },
-        required: ['item', 'category', 'amount_idr', 'date', 'confidence'],
+        required: ['type', 'item', 'category', 'funding_source', 'amount_idr', 'date', 'confidence'],
       },
     },
     summary_insight: {
       type: Type.STRING,
-      description: 'Ringkasan 1-2 kalimat bahasa Indonesia mengenai pola pengeluaran yang baru dicatat.',
+      description: 'Ringkasan 1-2 kalimat bahasa Indonesia mengenai transaksi yang baru dicatat.',
     },
   },
   required: ['transactions', 'summary_insight'],
 };
+
+interface SanitizedTxRecord {
+  type: 'Pengeluaran' | 'Pemasukan';
+  item: string;
+  category: string;
+  funding_source: string;
+  amount_idr: number;
+  date: string;
+  source: string;
+  confidence: string;
+}
+
+function sanitizeClientTransactions(rawList: unknown): SanitizedTxRecord[] {
+  if (!Array.isArray(rawList)) return [];
+  const result: SanitizedTxRecord[] = [];
+  for (const raw of rawList.slice(0, 200)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const rawType = typeof obj.type === 'string' ? obj.type.trim() : 'Pengeluaran';
+    const type: 'Pengeluaran' | 'Pemasukan' =
+      rawType === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran';
+    const item =
+      typeof obj.item === 'string' && obj.item.trim()
+        ? obj.item.trim().slice(0, 120)
+        : 'Transaksi';
+    const category =
+      typeof obj.category === 'string' && ALLOWED_CATEGORIES.includes(obj.category.trim())
+        ? obj.category.trim()
+        : type === 'Pemasukan'
+          ? 'Lainnya'
+          : 'Produktivitas & Lainnya';
+    const fundingSource =
+      typeof obj.funding_source === 'string' &&
+      ALLOWED_FUNDING_SOURCES.includes(obj.funding_source.trim())
+        ? obj.funding_source.trim()
+        : 'Tunai';
+    const rawAmount = Number(obj.amount_idr);
+    const amountIdr = Number.isFinite(rawAmount) ? Math.max(0, Math.round(rawAmount)) : 0;
+    const dateStr =
+      typeof obj.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.date.trim())
+        ? obj.date.trim()
+        : getTodayIso();
+    const source =
+      typeof obj.source === 'string' && ['Suara', 'Struk', 'Teks'].includes(obj.source.trim())
+        ? obj.source.trim()
+        : 'Teks';
+    const confidence =
+      typeof obj.confidence === 'string' && ALLOWED_CONFIDENCE.includes(obj.confidence.trim())
+        ? obj.confidence.trim()
+        : 'Tinggi';
+
+    result.push({
+      type,
+      item,
+      category,
+      funding_source: fundingSource,
+      amount_idr: amountIdr,
+      date: dateStr,
+      source,
+      confidence,
+    });
+  }
+  return result;
+}
+
+function buildServerAggregates(transactions: SanitizedTxRecord[]) {
+  let totalIncome = 0;
+  let totalExpense = 0;
+  let incomeCount = 0;
+  let expenseCount = 0;
+  const expenseByCategory: Record<string, number> = {};
+  const incomeByCategory: Record<string, number> = {};
+  const byFundingSource: Record<string, { count: number; expense: number; income: number }> = {};
+
+  for (const tx of transactions) {
+    if (!byFundingSource[tx.funding_source]) {
+      byFundingSource[tx.funding_source] = { count: 0, expense: 0, income: 0 };
+    }
+    byFundingSource[tx.funding_source].count += 1;
+
+    if (tx.type === 'Pemasukan') {
+      totalIncome += tx.amount_idr;
+      incomeCount += 1;
+      incomeByCategory[tx.category] = (incomeByCategory[tx.category] ?? 0) + tx.amount_idr;
+      byFundingSource[tx.funding_source].income += tx.amount_idr;
+    } else {
+      totalExpense += tx.amount_idr;
+      expenseCount += 1;
+      expenseByCategory[tx.category] = (expenseByCategory[tx.category] ?? 0) + tx.amount_idr;
+      byFundingSource[tx.funding_source].expense += tx.amount_idr;
+    }
+  }
+
+  return {
+    total_transactions: transactions.length,
+    total_income_idr: totalIncome,
+    total_expense_idr: totalExpense,
+    net_cashflow_idr: totalIncome - totalExpense,
+    income_count: incomeCount,
+    expense_count: expenseCount,
+    expense_by_category: expenseByCategory,
+    income_by_category: incomeByCategory,
+    by_funding_source: byFundingSource,
+  };
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -165,10 +341,10 @@ function parseJsonSafely(rawText: string | undefined): {
   };
 }
 
-async function generateExpenseJson(
+async function generateWithFallback(
   ai: GoogleGenAI,
   contents: unknown,
-  todayIso: string
+  config: Record<string, unknown>
 ) {
   const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
   let lastError: unknown;
@@ -179,11 +355,7 @@ async function generateExpenseJson(
         return await ai.models.generateContent({
           model,
           contents: contents as Parameters<typeof ai.models.generateContent>[0]['contents'],
-          config: {
-            systemInstruction: buildSystemInstruction(todayIso),
-            responseMimeType: 'application/json',
-            responseSchema: EXPENSE_RESPONSE_SCHEMA,
-          },
+          config: config as Parameters<typeof ai.models.generateContent>[0]['config'],
         });
       } catch (err) {
         lastError = err;
@@ -196,14 +368,14 @@ async function generateExpenseJson(
         const isModelUnavailable = msg.includes('404') || msg.includes('not_found');
 
         if (isModelUnavailable) {
-          break; // Try next model immediately
+          break;
         }
         if (isTransient && attempt === 0) {
           await new Promise((resolve) => setTimeout(resolve, 600));
           continue;
         }
         if (isTransient) {
-          break; // Fall back to secondary model
+          break;
         }
         throw err;
       }
@@ -211,6 +383,18 @@ async function generateExpenseJson(
   }
 
   throw lastError;
+}
+
+async function generateExpenseJson(
+  ai: GoogleGenAI,
+  contents: unknown,
+  todayIso: string
+) {
+  return generateWithFallback(ai, contents, {
+    systemInstruction: buildSystemInstruction(todayIso),
+    responseMimeType: 'application/json',
+    responseSchema: EXPENSE_RESPONSE_SCHEMA,
+  });
 }
 
 function mapGeminiError(error: unknown): { status: number; message: string } {
@@ -256,7 +440,7 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
   return {
     status: 500,
     message:
-      'Terjadi kendala saat menganalisis pengeluaran dengan Gemini. Silakan coba lagi sebentar lagi.',
+      'Terjadi kendala saat menganalisis data dengan Gemini. Silakan coba lagi sebentar lagi.',
   };
 }
 
@@ -291,7 +475,7 @@ function normalizeImageMime(mime: string, originalName: string): string {
 
 async function createServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -312,7 +496,7 @@ async function createServer() {
 
     if (!text) {
       res.status(400).json({
-        detail: 'Catatan pengeluaran tidak boleh kosong. Tulis minimal satu pengeluaran.',
+        detail: 'Catatan transaksi tidak boleh kosong. Tulis minimal satu pengeluaran atau pemasukan.',
       });
       return;
     }
@@ -335,7 +519,7 @@ async function createServer() {
     try {
       const response = await generateExpenseJson(
         ai,
-        `Catatan pengeluaran pengguna:\n"${text}"`,
+        `Catatan transaksi pengguna (pisahkan setiap item Pengeluaran maupun Pemasukan dan tentukan funding_source secara tepat):\n"${text}"`,
         todayIso
       );
 
@@ -354,7 +538,7 @@ async function createServer() {
     const file = req.file;
     if (!file || !file.buffer || file.buffer.length === 0) {
       res.status(400).json({
-        detail: 'File gambar struk tidak ditemukan. Pilih foto struk terlebih dahulu.',
+        detail: 'File gambar struk/bukti bayar tidak ditemukan. Pilih gambar terlebih dahulu.',
       });
       return;
     }
@@ -383,9 +567,11 @@ async function createServer() {
     }
 
     try {
+      const baseInstruction =
+        'Baca dan ekstrak semua transaksi dari gambar ini (baik struk kertas belanja/restoran maupun screenshot bukti bayar digital QRIS, GoPay, OVO, DANA, ShopeePay, SeaBank, atau m-banking BCA/Mandiri/BRI/BNI). Deteksi nama merchant/penerima, tanggal transaksi, tipe (Pengeluaran atau Pemasukan), metode pembayaran (funding_source), serta pisahkan atau catat biaya admin bila tertera terpisah. Jika ada angka atau teks buram/terpotong, tandai confidence sebagai "Perlu Cek".';
       const prompt = note
-        ? `Baca dan ekstrak daftar pengeluaran dari foto struk ini. Catatan tambahan pengguna: "${note}". Jika ada bagian buram atau tidak terbaca jelas, tandai confidence sebagai "Perlu Cek".`
-        : 'Baca dan ekstrak daftar pengeluaran dari foto struk ini secara akurat. Jika ada angka atau tulisan buram/terpotong, tandai confidence sebagai "Perlu Cek".';
+        ? `${baseInstruction}\nCatatan tambahan pengguna: "${note}".`
+        : baseInstruction;
 
       const response = await generateExpenseJson(
         ai,
@@ -457,7 +643,7 @@ async function createServer() {
               },
             },
             {
-              text: 'Dengarkan rekaman suara bahasa Indonesia ini, pecah setiap item pengeluaran menjadi entri terpisah, konversi slang harga (rb, goceng, ceban, dll) ke Rupiah, dan tandai confidence "Perlu Cek" jika suara tidak jelas.',
+              text: 'Dengarkan rekaman suara bahasa Indonesia ini, pecah setiap item Pengeluaran maupun Pemasukan menjadi entri terpisah, inferensikan funding_source dari konteks, konversi slang harga (rb, goceng, ceban, dll) ke Rupiah, dan tandai confidence "Perlu Cek" jika audio kurang jelas.',
             },
           ],
         },
@@ -469,6 +655,147 @@ async function createServer() {
         ...parsed,
         source: 'Suara',
       });
+    } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ detail: mapped.message });
+    }
+  });
+
+  app.post('/api/summary/weekly', async (req: Request, res: Response) => {
+    const transactions = sanitizeClientTransactions(req.body?.transactions);
+    const startDate =
+      typeof req.body?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.startDate)
+        ? req.body.startDate
+        : getTodayIso();
+    const endDate =
+      typeof req.body?.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.endDate)
+        ? req.body.endDate
+        : getTodayIso();
+
+    if (transactions.length === 0) {
+      res.json({
+        summary:
+          'Belum ada transaksi dalam 7 hari terakhir. Mulai catat pemasukan atau pengeluaran lewat menu Catat AI agar Spendly dapat merangkum arus kas mingguan Anda.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        detail:
+          'GEMINI_API_KEY belum terkonfigurasi di server. Atur variabel lingkungan GEMINI_API_KEY terlebih dahulu.',
+      });
+      return;
+    }
+
+    const stats = buildServerAggregates(transactions);
+
+    try {
+      const response = await generateWithFallback(
+        ai,
+        [
+          `Periode 7 hari terakhir: ${startDate} s/d ${endDate}.`,
+          `Ringkasan angka terverifikasi (WAJIB gunakan angka persis ini, jangan mengarang angka):`,
+          JSON.stringify(stats),
+          `Daftar transaksi periode 7 hari:`,
+          JSON.stringify(transactions),
+          'Tulis tepat 2 kalimat bahasa Indonesia natural, padat, dan praktis yang membandingkan pemasukan vs pengeluaran 7 hari terakhir, menyoroti kategori pengeluaran terbesar serta sumber dana paling sering dipakai, tanpa markdown atau bullet.',
+        ].join('\n\n'),
+        {
+          systemInstruction:
+            'Kamu adalah analis keuangan pribadi Spendly. Jawab dalam bahasa Indonesia natural, ringkas, profesional, tanpa simbol markdown (*, #, -), dan selalu gunakan angka Rupiah tepat sesuai data terverifikasi yang diberikan.',
+        }
+      );
+
+      const summary = (response.text ?? '').trim().replace(/\s+/g, ' ');
+      if (!summary) {
+        throw new Error('EMPTY_MODEL_RESPONSE');
+      }
+      res.json({ summary });
+    } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ detail: mapped.message });
+    }
+  });
+
+  app.post('/api/chat/analytics', async (req: Request, res: Response) => {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    const transactions = sanitizeClientTransactions(req.body?.transactions);
+    const todayIso =
+      typeof req.body?.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.today)
+        ? req.body.today
+        : getTodayIso();
+
+    if (!question) {
+      res.status(400).json({
+        detail: 'Pertanyaan tidak boleh kosong. Tulis pertanyaan tentang keuangan Anda.',
+      });
+      return;
+    }
+    if (question.length > 600) {
+      res.status(400).json({
+        detail: 'Pertanyaan terlalu panjang (maksimal 600 karakter). Ringkas pertanyaan Anda.',
+      });
+      return;
+    }
+
+    if (transactions.length === 0) {
+      res.json({
+        answer:
+          'Belum ada data transaksi tersimpan untuk dianalisis. Silakan catat beberapa pemasukan atau pengeluaran di halaman Catat AI terlebih dahulu.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        detail:
+          'GEMINI_API_KEY belum terkonfigurasi di server. Atur variabel lingkungan GEMINI_API_KEY terlebih dahulu.',
+      });
+      return;
+    }
+
+    const stats = buildServerAggregates(transactions);
+    const formattedHeader = [
+      `Tanggal hari ini: ${todayIso}`,
+      `Total Pemasukan: ${formatIdrServer(stats.total_income_idr)} (${stats.income_count} transaksi)`,
+      `Total Pengeluaran: ${formatIdrServer(stats.total_expense_idr)} (${stats.expense_count} transaksi)`,
+      `Arus Kas Bersih: ${formatIdrServer(stats.net_cashflow_idr)}`,
+    ].join('\n');
+
+    try {
+      const response = await generateWithFallback(
+        ai,
+        [
+          'RINGKASAN TERVERIFIKASI SERVER (gunakan angka ini sebagai sumber kebenaran):',
+          formattedHeader,
+          JSON.stringify(stats),
+          '',
+          'DAFTAR TRANSAKSI PENGGUNA (maks 200 terbaru):',
+          JSON.stringify(transactions),
+          '',
+          `PERTANYAAN PENGGUNA: "${question}"`,
+        ].join('\n'),
+        {
+          systemInstruction: [
+            'Kamu adalah "Tanya Spendly", asisten analitik keuangan pribadi berbahasa Indonesia yang menjawab pertanyaan berdasarkan data transaksi milik pengguna sendiri.',
+            'ATURAN KETAT:',
+            '1. Jawab HANYA berdasarkan data transaksi dan ringkasan terverifikasi yang diberikan. JANGAN PERNAH mengarang angka atau transaksi yang tidak ada di data.',
+            '2. Selalu sertakan angka Rupiah konkret (contoh: Rp 142.000) dan jumlah transaksi bila relevan.',
+            '3. Gunakan bahasa Indonesia yang natural, ramah, ringkas, dan mudah dipindai.',
+            '4. Jika merinci beberapa poin, gunakan format daftar dengan awalan "- " di baris baru (maksimal 4 poin) dan hindari heading markdown (#) atau tabel rumit.',
+            '5. Jika data untuk pertanyaan tertentu tidak tersedia (misal kategori tertentu Rp 0), katakan terus terang bahwa nilainya Rp 0 atau belum tercatat.',
+          ].join('\n'),
+        }
+      );
+
+      const answer = (response.text ?? '').trim();
+      if (!answer) {
+        throw new Error('EMPTY_MODEL_RESPONSE');
+      }
+      res.json({ answer });
     } catch (error) {
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ detail: mapped.message });
@@ -494,9 +821,12 @@ async function createServer() {
     res.status(404).json({ detail: 'Endpoint API tidak ditemukan.' });
   });
 
-  // Serve Vite dev middleware in development or compiled dist/ in production (including Cloud Run)
+  // Serve Vite dev middleware in development or compiled dist/ in production
+  const distDir = path.resolve(__dirname, 'dist');
+  const indexHtml = path.join(distDir, 'index.html');
   const isProduction =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && fs.existsSync(indexHtml));
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -506,8 +836,6 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    const indexHtml = path.join(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
       if (!fs.existsSync(indexHtml)) {
