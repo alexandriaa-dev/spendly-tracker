@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildGeminiMultiTurnContents,
   buildLiveAccountState,
+  buildValidHistoryFromMessages,
   deduplicateModelChain,
   sanitizeChatHistory,
   subtractDaysIso,
@@ -107,6 +108,28 @@ test('sanitizeChatHistory trims, validates roles, drops empties, and keeps lates
   assert.equal(cleaned[0].content, 'Turn 5');
   assert.equal(cleaned[11].content, 'Turn 16');
   assert.equal(cleaned[11].role, 'assistant');
+});
+
+test('buildValidHistoryFromMessages strips failed, consecutive, and trailing unpaired user turns', () => {
+  const brokenMessages = [
+    { role: 'user' as const, content: 'Percobaan pertama gagal', failed: true },
+    { role: 'user' as const, content: 'Total pengeluaranku hari ini?' },
+    { role: 'assistant' as const, content: 'Total pengeluaranmu Rp 63.000.' },
+    { role: 'user' as const, content: 'Kalau QRIS saja?' },
+    { role: 'user' as const, content: 'Kalau QRIS saja? (retry unpaired)' },
+  ];
+
+  const validHistory = buildValidHistoryFromMessages(brokenMessages, 12);
+  assert.deepEqual(validHistory, [
+    { role: 'user', content: 'Total pengeluaranku hari ini?' },
+    { role: 'assistant', content: 'Total pengeluaranmu Rp 63.000.' },
+  ]);
+
+  // Also ensure a single failed/unpaired user turn produces empty history
+  assert.deepEqual(
+    buildValidHistoryFromMessages([{ role: 'user', content: 'Unanswered turn' }], 12),
+    []
+  );
 });
 
 test('buildGeminiMultiTurnContents maps assistant to model and appends latest user turn', () => {

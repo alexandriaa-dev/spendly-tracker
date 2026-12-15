@@ -38,6 +38,7 @@ import type {
   SourceBreakdownItem,
   WeeklySummaryMetrics,
 } from '../types';
+import { buildValidHistoryFromMessages } from '../utils/chatContext';
 import { formatCompactIdr, formatDateId, formatIdr } from '../utils/expenseLogic';
 
 interface AnalyticsPageProps {
@@ -156,19 +157,17 @@ export function AnalyticsPage({
     const trimmed = rawQuestion.trim();
     if (!trimmed || isAsking) return;
 
-    const priorHistory: ChatHistoryTurn[] = chatMessages.slice(-12).map((msg) => ({
-      role: msg.role,
-      content: msg.content,
-    }));
+    const priorHistory: ChatHistoryTurn[] = buildValidHistoryFromMessages(chatMessages, 12);
 
     setChatError(null);
+    const pendingUserId = `user_${Date.now()}`;
     const userMsg: AnalyticsChatMessage = {
-      id: `user_${Date.now()}`,
+      id: pendingUserId,
       role: 'user',
       content: trimmed,
       timestamp: new Date().toISOString(),
     };
-    setChatMessages((prev) => [...prev, userMsg]);
+    setChatMessages((prev) => [...prev.filter((msg) => !msg.failed), userMsg]);
     setQuestionInput('');
     setIsAsking(true);
 
@@ -182,6 +181,9 @@ export function AnalyticsPage({
       };
       setChatMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      // Roll back the failed unpaired user turn so retries never send consecutive user turns
+      setChatMessages((prev) => prev.filter((msg) => msg.id !== pendingUserId));
+      setQuestionInput((current) => (current.trim() ? current : trimmed));
       setChatError(err instanceof Error ? err.message : t.analytics.askFallbackError);
     } finally {
       setIsAsking(false);

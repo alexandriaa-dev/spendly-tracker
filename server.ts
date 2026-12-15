@@ -32,8 +32,8 @@ function resolvePort(): number {
 
 const PORT = resolvePort();
 const PRIMARY_MODEL =
-  (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim() || 'gemini-3-flash-preview';
-const FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+  (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+const FALLBACK_MODELS = ['gemini-3-flash-preview', 'gemini-4-hydrogen'];
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ALLOWED_TYPES = ['Pengeluaran', 'Pemasukan'];
@@ -503,11 +503,20 @@ async function generateWithFallback(
           });
         } catch (err) {
           lastError = err;
-          const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-          const isThinkingParamError =
+          const rawMsg = err instanceof Error ? err.message : String(err);
+          console.error(
+            `[Spendly Gemini Error] model=${model} includeThinking=${includeThinking}: ${rawMsg}`
+          );
+          const msg = rawMsg.toLowerCase();
+          const isUnsupportedParamError =
             includeThinking &&
-            (msg.includes('thinking') || msg.includes('budget') || msg.includes('level')) &&
-            (msg.includes('400') || msg.includes('invalid') || msg.includes('not supported'));
+            (msg.includes('thinking') ||
+              msg.includes('budget') ||
+              msg.includes('level') ||
+              msg.includes('unknown name') ||
+              msg.includes('invalid_argument') ||
+              msg.includes('not supported') ||
+              msg.includes('400'));
           const isTransient =
             msg.includes('503') ||
             msg.includes('unavailable') ||
@@ -515,7 +524,7 @@ async function generateWithFallback(
             msg.includes('429');
           const isModelUnavailable = msg.includes('404') || msg.includes('not_found');
 
-          if (isThinkingParamError) {
+          if (isUnsupportedParamError) {
             break; // retry same model without thinkingConfig
           }
           if (isModelUnavailable) {

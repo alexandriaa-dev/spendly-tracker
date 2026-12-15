@@ -10,21 +10,42 @@ function subtractDaysIso(isoDate, days) {
 }
 function sanitizeChatHistory(rawHistory, maxMessages = 12) {
   if (!Array.isArray(rawHistory)) return [];
-  const valid = [];
+  const normalized = [];
   for (const entry of rawHistory) {
     if (!entry || typeof entry !== "object") continue;
     const obj = entry;
+    if (obj.failed === true) continue;
     const role = obj.role === "assistant" || obj.role === "model" ? "assistant" : obj.role === "user" ? "user" : null;
     if (!role) continue;
     const content = typeof obj.content === "string" ? obj.content.trim() : "";
     if (!content) continue;
-    valid.push({
+    const turn = {
       role,
       content: content.slice(0, 2e3)
-    });
+    };
+    if (normalized.length === 0) {
+      if (role === "user") {
+        normalized.push(turn);
+      }
+    } else if (normalized[normalized.length - 1].role === role) {
+      normalized[normalized.length - 1] = turn;
+    } else {
+      normalized.push(turn);
+    }
+  }
+  if (normalized.length > 0 && normalized[normalized.length - 1].role === "user") {
+    normalized.pop();
   }
   const limit = Math.max(0, Math.floor(maxMessages));
-  return limit === 0 ? [] : valid.slice(-limit);
+  if (limit === 0) return [];
+  let sliced = normalized.slice(-limit);
+  if (sliced.length > 0 && sliced[0].role === "assistant") {
+    sliced = sliced.slice(1);
+  }
+  return sliced;
+}
+function buildValidHistoryFromMessages(messages, maxMessages = 12) {
+  return sanitizeChatHistory(messages, maxMessages);
 }
 function emptyPeriodSummary() {
   return {
@@ -116,6 +137,7 @@ function deduplicateModelChain(models) {
 export {
   buildGeminiMultiTurnContents,
   buildLiveAccountState,
+  buildValidHistoryFromMessages,
   deduplicateModelChain,
   sanitizeChatHistory,
   subtractDaysIso

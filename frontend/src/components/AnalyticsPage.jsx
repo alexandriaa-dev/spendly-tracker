@@ -26,6 +26,7 @@ import {
   YAxis
 } from "recharts";
 import { useLanguage } from "../i18n/LanguageContext";
+import { buildValidHistoryFromMessages } from "../utils/chatContext";
 import { formatCompactIdr, formatDateId, formatIdr } from "../utils/expenseLogic";
 const SOURCE_META = {
   Suara: {
@@ -109,18 +110,16 @@ function AnalyticsPage({
   async function submitQuestion(rawQuestion) {
     const trimmed = rawQuestion.trim();
     if (!trimmed || isAsking) return;
-    const priorHistory = chatMessages.slice(-12).map((msg) => ({
-      role: msg.role,
-      content: msg.content
-    }));
+    const priorHistory = buildValidHistoryFromMessages(chatMessages, 12);
     setChatError(null);
+    const pendingUserId = `user_${Date.now()}`;
     const userMsg = {
-      id: `user_${Date.now()}`,
+      id: pendingUserId,
       role: "user",
       content: trimmed,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     };
-    setChatMessages((prev) => [...prev, userMsg]);
+    setChatMessages((prev) => [...prev.filter((msg) => !msg.failed), userMsg]);
     setQuestionInput("");
     setIsAsking(true);
     try {
@@ -133,6 +132,8 @@ function AnalyticsPage({
       };
       setChatMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      setChatMessages((prev) => prev.filter((msg) => msg.id !== pendingUserId));
+      setQuestionInput((current) => current.trim() ? current : trimmed);
       setChatError(err instanceof Error ? err.message : t.analytics.askFallbackError);
     } finally {
       setIsAsking(false);

@@ -56,25 +56,55 @@ export function subtractDaysIso(isoDate: string, days: number): string {
 
 export function sanitizeChatHistory(rawHistory: unknown, maxMessages = 12): ChatHistoryItem[] {
   if (!Array.isArray(rawHistory)) return [];
-  const valid: ChatHistoryItem[] = [];
+  const normalized: ChatHistoryItem[] = [];
   for (const entry of rawHistory) {
     if (!entry || typeof entry !== 'object') continue;
     const obj = entry as Record<string, unknown>;
-    const role = obj.role === 'assistant' || obj.role === 'model'
-      ? 'assistant'
-      : obj.role === 'user'
-        ? 'user'
-        : null;
+    if (obj.failed === true) continue;
+    const role =
+      obj.role === 'assistant' || obj.role === 'model'
+        ? 'assistant'
+        : obj.role === 'user'
+          ? 'user'
+          : null;
     if (!role) continue;
     const content = typeof obj.content === 'string' ? obj.content.trim() : '';
     if (!content) continue;
-    valid.push({
+    const turn: ChatHistoryItem = {
       role,
       content: content.slice(0, 2000),
-    });
+    };
+    if (normalized.length === 0) {
+      if (role === 'user') {
+        normalized.push(turn);
+      }
+    } else if (normalized[normalized.length - 1].role === role) {
+      // Replace consecutive same-role turns so user/assistant strictly alternate
+      normalized[normalized.length - 1] = turn;
+    } else {
+      normalized.push(turn);
+    }
   }
+
+  // Drop trailing unpaired user turn because the new user question will be appended next
+  if (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
+    normalized.pop();
+  }
+
   const limit = Math.max(0, Math.floor(maxMessages));
-  return limit === 0 ? [] : valid.slice(-limit);
+  if (limit === 0) return [];
+  let sliced = normalized.slice(-limit);
+  if (sliced.length > 0 && sliced[0].role === 'assistant') {
+    sliced = sliced.slice(1);
+  }
+  return sliced;
+}
+
+export function buildValidHistoryFromMessages(
+  messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; failed?: boolean }>,
+  maxMessages = 12
+): ChatHistoryItem[] {
+  return sanitizeChatHistory(messages, maxMessages);
 }
 
 function emptyPeriodSummary(): PeriodSummary {

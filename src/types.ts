@@ -129,6 +129,7 @@ export interface AnalyticsChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  failed?: boolean;
 }
 
 export interface ChatHistoryTurn {

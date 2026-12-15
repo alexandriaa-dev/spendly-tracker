@@ -20,8 +20,8 @@ from pydantic import BaseModel, Field, ValidationError
 
 load_dotenv()
 
-PRIMARY_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
-FALLBACK_MODELS = ("gemini-4-hydrogen", "gemini-2.5-flash")
+PRIMARY_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+FALLBACK_MODELS = ("gemini-3-flash-preview", "gemini-4-hydrogen")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 ALLOWED_IMAGE_MIMES = {
@@ -408,7 +408,11 @@ def build_live_account_state(
 
 
 def sanitize_chat_history(raw_history: List[ChatHistoryTurn], max_messages: int = 12) -> List[Dict[str, str]]:
-    cleaned: List[Dict[str, str]] = []
+    """
+    Sanitize chat history and enforce strictly alternating user -> assistant pairs
+    so Gemini multi-turn contents never receive consecutive or unpaired user turns.
+    """
+    normalized: List[Dict[str, str]] = []
     for item in raw_history:
         raw_role = (item.role or "").strip().lower()
         if raw_role in ("assistant", "model"):
@@ -420,8 +424,27 @@ def sanitize_chat_history(raw_history: List[ChatHistoryTurn], max_messages: int 
         content = (item.content or "").strip()
         if not content:
             continue
-        cleaned.append({"role": role, "content": content[:2000]})
-    return cleaned[-max_messages:] if max_messages > 0 else []
+        turn = {"role": role, "content": content[:2000]}
+        if not normalized:
+            if role == "user":
+                normalized.append(turn)
+        elif normalized[-1]["role"] == role:
+            # Replace consecutive same-role turn (e.g., broken/retried user turn) to preserve alternation
+            normalized[-1] = turn
+        else:
+            normalized.append(turn)
+
+    # Drop any trailing unpaired user message because the new user question is appended right after
+    if normalized and normalized[-1]["role"] == "user":
+        normalized.pop()
+
+    if max_messages <= 0:
+        return []
+    # Keep even slice from the end so history always starts with a 'user' turn
+    sliced = normalized[-max_messages:]
+    if sliced and sliced[0]["role"] == "assistant":
+        sliced = sliced[1:]
+    return sliced
 
 
 def build_server_aggregates(transactions: List[ClientTransactionPayload]) -> Dict:
@@ -520,12 +543,24 @@ def _build_model_config(
     if is_gemini_4:
         # Gemini 4 models reject custom temperature and thinking_budget; use thinking_level instead
         if include_thinking and thinking_budget and thinking_budget > 0:
-            kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_level="MEDIUM")
+            try:
+                kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_level="MEDIUM")
+            except (TypeError, ValueError) as cfg_exc:
+                print(
+                    f"[Spendly Gemini] Skipping ThinkingConfig(thinking_level) on {model_name}: {cfg_exc}",
+                    flush=True,
+                )
     else:
         if temperature is not None:
             kwargs["temperature"] = temperature
         if include_thinking and thinking_budget is not None and thinking_budget > 0:
-            kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_budget=thinking_budget)
+            try:
+                kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_budget=thinking_budget)
+            except (TypeError, ValueError) as cfg_exc:
+                print(
+                    f"[Spendly Gemini] Skipping ThinkingConfig(thinking_budget) on {model_name}: {cfg_exc}",
+                    flush=True,
+                )
 
     return genai_types.GenerateContentConfig(**kwargs)
 
@@ -557,13 +592,26 @@ def generate_with_fallback(
                 )
             except (genai_errors.APIError, Exception) as exc:
                 last_exc = exc
-                msg = str(exc).lower()
-                is_thinking_param_error = (
-                    include_thinking
-                    and ("thinking" in msg or "budget" in msg or "level" in msg)
-                    and ("400" in msg or "invalid" in msg or "not supported" in msg)
+                print(
+                    f"[Spendly Gemini Error] model={model_name} include_thinking={include_thinking} "
+                    f"exc={type(exc).__name__}: {exc}",
+                    flush=True,
                 )
-                if is_thinking_param_error:
+                msg = str(exc).lower()
+                is_unsupported_param_error = include_thinking and (
+                    "thinking" in msg
+                    or "budget" in msg
+                    or "level" in msg
+                    or "unknown name" in msg
+                    or "invalid_argument" in msg
+                    or "not supported" in msg
+                    or "400" in msg
+                )
+                if is_unsupported_param_error:
+                    print(
+                        f"[Spendly Gemini] Retrying model={model_name} without thinking_config...",
+                        flush=True,
+                    )
                     continue
                 if "404" in msg or "not_found" in msg or "503" in msg or "unavailable" in msg:
                     break
@@ -598,6 +646,7 @@ def handle_gemini_exception(exc: Exception) -> HTTPException:
     if isinstance(exc, HTTPException):
         return exc
 
+    print(f"[Spendly Gemini Unhandled] {type(exc).__name__}: {exc}", flush=True)
     status_code = getattr(exc, "code", None)
     message = str(exc).lower()
 
