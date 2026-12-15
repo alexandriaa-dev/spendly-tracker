@@ -7,7 +7,7 @@ class SpendlyApiError extends Error {
     this.status = status;
   }
 }
-async function parseJsonPayload(response) {
+async function parseJsonPayload(response, language = "id") {
   let payload = null;
   try {
     payload = await response.json();
@@ -15,15 +15,18 @@ async function parseJsonPayload(response) {
     payload = null;
   }
   if (!response.ok) {
-    const detail = payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string" ? payload.detail : `Permintaan gagal diproses (kode ${response.status}). Silakan coba lagi.`;
+    const detail = payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string" ? payload.detail : language === "en" ? `Request could not be processed (code ${response.status}). Please try again.` : `Permintaan gagal diproses (kode ${response.status}). Silakan coba lagi.`;
     throw new SpendlyApiError(detail, response.status);
   }
   return payload;
 }
-async function parseApiResponse(response) {
-  const payload = await parseJsonPayload(response);
+async function parseApiResponse(response, language = "id") {
+  const payload = await parseJsonPayload(response, language);
   if (!payload || typeof payload !== "object" || !Array.isArray(payload.transactions)) {
-    throw new SpendlyApiError("Respons server tidak valid. Coba ulangi beberapa saat lagi.", 502);
+    throw new SpendlyApiError(
+      language === "en" ? "Invalid server response. Please try again in a moment." : "Respons server tidak valid. Coba ulangi beberapa saat lagi.",
+      502
+    );
   }
   return payload;
 }
@@ -39,69 +42,94 @@ function serializeTransactionsForAi(transactions) {
     confidence: tx.confidence
   }));
 }
-async function analyzeTextExpense(text) {
+async function analyzeTextExpense(text, defaultFundingSource, language = "id") {
   const response = await fetch("/api/analyze/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       text,
-      today: getTodayIsoDate()
+      today: getTodayIsoDate(),
+      default_funding_source: defaultFundingSource,
+      language
     })
   });
-  return parseApiResponse(response);
+  return parseApiResponse(response, language);
 }
-async function analyzeReceiptExpense(file, filename, note) {
+async function analyzeReceiptExpense(file, filename, note, defaultFundingSource, language = "id") {
   const formData = new FormData();
   formData.append("file", file, filename);
   formData.append("today", getTodayIsoDate());
+  formData.append("language", language);
   if (note && note.trim()) {
     formData.append("note", note.trim());
+  }
+  if (defaultFundingSource) {
+    formData.append("default_funding_source", defaultFundingSource);
   }
   const response = await fetch("/api/analyze/receipt", {
     method: "POST",
     body: formData
   });
-  return parseApiResponse(response);
+  return parseApiResponse(response, language);
 }
-async function analyzeAudioExpense(file, filename) {
+async function analyzeAudioExpense(file, filename, defaultFundingSource, language = "id") {
   const formData = new FormData();
   formData.append("file", file, filename);
   formData.append("today", getTodayIsoDate());
+  formData.append("language", language);
+  if (defaultFundingSource) {
+    formData.append("default_funding_source", defaultFundingSource);
+  }
   const response = await fetch("/api/analyze/audio", {
     method: "POST",
     body: formData
   });
-  return parseApiResponse(response);
+  return parseApiResponse(response, language);
 }
-async function refreshWeeklySummaryAi(transactions, startDate, endDate) {
+async function refreshWeeklySummaryAi(transactions, startDate, endDate, language = "id") {
   const response = await fetch("/api/summary/weekly", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       transactions: serializeTransactionsForAi(transactions),
       startDate,
-      endDate
+      endDate,
+      language
     })
   });
-  const payload = await parseJsonPayload(response);
+  const payload = await parseJsonPayload(response, language);
   if (!payload || typeof payload !== "object" || typeof payload.summary !== "string") {
-    throw new SpendlyApiError("Ringkasan AI tidak valid. Coba perbarui lagi.", 502);
+    throw new SpendlyApiError(
+      language === "en" ? "Weekly summary response was invalid. Please refresh again." : "Ringkasan mingguan tidak valid. Coba perbarui lagi.",
+      502
+    );
   }
   return payload.summary;
 }
-async function askSpendlyAnalytics(question, transactions) {
+async function askSpendlyAnalytics(question, transactions, language = "id", history = []) {
+  const todayIso = getTodayIsoDate();
+  const compactHistory = history.filter((turn) => turn && typeof turn.content === "string" && turn.content.trim().length > 0).slice(-12).map((turn) => ({
+    role: turn.role,
+    content: turn.content.trim()
+  }));
   const response = await fetch("/api/chat/analytics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       question,
       transactions: serializeTransactionsForAi(transactions),
-      today: getTodayIsoDate()
+      history: compactHistory,
+      today_date: todayIso,
+      today: todayIso,
+      language
     })
   });
-  const payload = await parseJsonPayload(response);
+  const payload = await parseJsonPayload(response, language);
   if (!payload || typeof payload !== "object" || typeof payload.answer !== "string") {
-    throw new SpendlyApiError("Jawaban Tanya Spendly tidak valid. Silakan coba lagi.", 502);
+    throw new SpendlyApiError(
+      language === "en" ? "Ask Spendly response was invalid. Please try again." : "Jawaban Tanya Spendly tidak valid. Silakan coba lagi.",
+      502
+    );
   }
   return payload.answer;
 }

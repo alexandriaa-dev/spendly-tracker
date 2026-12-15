@@ -14,26 +14,30 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { AnalyzeApiResponse } from '../types';
+import { useLanguage } from '../i18n/LanguageContext';
+import type { AnalyzeApiResponse, FundingSource } from '../types';
 import {
   analyzeAudioExpense,
   analyzeReceiptExpense,
   analyzeTextExpense,
 } from '../services/spendlyApi';
 import { formatDuration } from '../utils/expenseLogic';
-import { QUICK_PROMPT_EXAMPLES, SAMPLE_RECEIPT_IMAGE_URL } from '../utils/sampleData';
+import { compressReceiptImageIfNeeded } from '../utils/imagePreprocess';
 
 type InputTab = 'audio' | 'receipt' | 'text';
 
 interface MultimodalInputPanelProps {
+  defaultFundingSource: FundingSource;
   onAnalysisSuccess: (result: AnalyzeApiResponse) => Promise<unknown> | void;
   onAnalyzingChange?: (analyzing: boolean) => void;
 }
 
 export function MultimodalInputPanel({
+  defaultFundingSource,
   onAnalysisSuccess,
   onAnalyzingChange,
 }: MultimodalInputPanelProps) {
+  const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<InputTab>('text');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -93,14 +97,18 @@ export function MultimodalInputPanel({
   async function startRecording() {
     clearFeedback();
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setErrorMessage(
-        'Browser Anda tidak mendukung rekaman mikrofon langsung. Gunakan tombol Unggah Audio di bawah.'
-      );
+      setErrorMessage(t.capture.audioBrowserUnsupported);
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       mediaStreamRef.current = stream;
 
       const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -131,7 +139,7 @@ export function MultimodalInputPanel({
         setAudioPreviewUrl(URL.createObjectURL(blob));
 
         if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
           mediaStreamRef.current = null;
         }
       };
@@ -144,9 +152,7 @@ export function MultimodalInputPanel({
         setRecordingSeconds((prev) => prev + 1);
       }, 1000);
     } catch {
-      setErrorMessage(
-        'Akses mikrofon ditolak atau perangkat tidak tersedia. Izinkan mikrofon atau unggah file audio.'
-      );
+      setErrorMessage(t.capture.audioMicDenied);
     }
   }
 
@@ -166,7 +172,7 @@ export function MultimodalInputPanel({
     const file = event.target.files?.[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
-      setErrorMessage('Ukuran file audio maksimal 10 MB.');
+      setErrorMessage(t.capture.audioTooLarge);
       return;
     }
     if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
@@ -186,21 +192,28 @@ export function MultimodalInputPanel({
   async function handleAnalyzeAudio() {
     clearFeedback();
     if (!audioFile) {
-      setErrorMessage('Rekam suara atau unggah file audio terlebih dahulu sebelum menganalisis.');
+      setErrorMessage(t.capture.audioEmptyBlob);
       return;
     }
     setIsAnalyzing(true);
     try {
-      const result = await analyzeAudioExpense(audioFile, audioFile.name);
+      const result = await analyzeAudioExpense(
+        audioFile,
+        audioFile.name,
+        defaultFundingSource,
+        language
+      );
       await onAnalysisSuccess(result);
       clearSelectedAudio(false);
-      setSuccessMessage(
-        `Berhasil mengekstrak dan menyimpan ${result.transactions.length} transaksi dari rekaman suara.`
-      );
+      if (result.transactions.length === 0) {
+        setErrorMessage(t.capture.audioNoTx);
+      } else {
+        setSuccessMessage(
+          `${t.capture.audioSuccessPrefix} ${result.transactions.length} ${t.capture.audioSuccessSuffix}`
+        );
+      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal menganalisis audio. Silakan coba lagi.'
-      );
+      setErrorMessage(err instanceof Error ? err.message : t.capture.audioRecordFail);
     } finally {
       setIsAnalyzing(false);
     }
@@ -211,11 +224,11 @@ export function MultimodalInputPanel({
     clearFeedback();
     const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type.toLowerCase())) {
-      setErrorMessage('Format gambar tidak didukung. Gunakan JPG, JPEG, PNG, atau WEBP.');
+      setErrorMessage(t.capture.receiptInvalidType);
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setErrorMessage('Ukuran gambar maksimal 10 MB.');
+      setErrorMessage(t.capture.receiptTooLarge);
       return;
     }
     if (receiptPreviewUrl && receiptPreviewUrl.startsWith('blob:')) {
@@ -239,27 +252,6 @@ export function MultimodalInputPanel({
     if (file) selectReceiptFile(file);
   }
 
-  async function handleLoadSampleReceipt() {
-    clearFeedback();
-    try {
-      const response = await fetch(SAMPLE_RECEIPT_IMAGE_URL);
-      if (!response.ok) throw new Error('Gagal memuat gambar struk contoh.');
-      const blob = await response.blob();
-      const sampleFile = new File([blob], 'struk-kopi-senja.jpg', {
-        type: blob.type || 'image/jpeg',
-      });
-      if (receiptPreviewUrl && receiptPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(receiptPreviewUrl);
-      }
-      setReceiptFile(sampleFile);
-      setReceiptPreviewUrl(SAMPLE_RECEIPT_IMAGE_URL);
-      setReceiptPreviewFailed(false);
-      setReceiptNote('Struk Kopi & Roti Senja Jakarta (QRIS)');
-    } catch {
-      setErrorMessage('Tidak dapat memuat gambar struk contoh. Coba unggah foto struk Anda.');
-    }
-  }
-
   function clearSelectedReceipt(shouldClearFeedback = true) {
     if (receiptPreviewUrl && receiptPreviewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(receiptPreviewUrl);
@@ -275,21 +267,30 @@ export function MultimodalInputPanel({
     event.preventDefault();
     clearFeedback();
     if (!receiptFile) {
-      setErrorMessage('Pilih foto struk atau screenshot bukti bayar terlebih dahulu.');
+      setErrorMessage(t.capture.receiptNoTx);
       return;
     }
     setIsAnalyzing(true);
     try {
-      const result = await analyzeReceiptExpense(receiptFile, receiptFile.name, receiptNote);
+      const preparedFile = await compressReceiptImageIfNeeded(receiptFile);
+      const result = await analyzeReceiptExpense(
+        preparedFile,
+        preparedFile.name,
+        receiptNote,
+        defaultFundingSource,
+        language
+      );
       await onAnalysisSuccess(result);
       clearSelectedReceipt(false);
-      setSuccessMessage(
-        `Berhasil membaca dan menyimpan ${result.transactions.length} transaksi dari gambar struk / bukti bayar.`
-      );
+      if (result.transactions.length === 0) {
+        setErrorMessage(t.capture.receiptNoTx);
+      } else {
+        setSuccessMessage(
+          `${t.capture.receiptSuccessPrefix} ${result.transactions.length} ${t.capture.receiptSuccessSuffix}`
+        );
+      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membaca gambar. Silakan coba lagi.'
-      );
+      setErrorMessage(err instanceof Error ? err.message : t.capture.receiptNoTx);
     } finally {
       setIsAnalyzing(false);
     }
@@ -301,23 +302,23 @@ export function MultimodalInputPanel({
     clearFeedback();
     const trimmed = promptText.trim();
     if (!trimmed) {
-      setErrorMessage(
-        'Tulis catatan pemasukan atau pengeluaran terlebih dahulu, atau klik contoh cepat di bawah.'
-      );
+      setErrorMessage(t.capture.textEmptyError);
       return;
     }
     setIsAnalyzing(true);
     try {
-      const result = await analyzeTextExpense(trimmed);
+      const result = await analyzeTextExpense(trimmed, defaultFundingSource, language);
       await onAnalysisSuccess(result);
-      setSuccessMessage(
-        `Berhasil mencatat dan menyimpan ${result.transactions.length} transaksi dari catatan singkat.`
-      );
-      setPromptText('');
+      if (result.transactions.length === 0) {
+        setErrorMessage(t.capture.textNoTx);
+      } else {
+        setSuccessMessage(
+          `${t.capture.textSuccessPrefix} ${result.transactions.length} ${t.capture.textSuccessSuffix}`
+        );
+        setPromptText('');
+      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal menganalisis teks. Silakan coba lagi.'
-      );
+      setErrorMessage(err instanceof Error ? err.message : t.capture.textNoTx);
     } finally {
       setIsAnalyzing(false);
     }
@@ -327,7 +328,7 @@ export function MultimodalInputPanel({
     <section
       id="catat-cepat"
       aria-labelledby="heading-catat-cepat"
-      className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900/90"
+      className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900/90"
     >
       <div className="flex flex-col gap-3.5">
         <div>
@@ -335,17 +336,18 @@ export function MultimodalInputPanel({
             id="heading-catat-cepat"
             className="text-base font-semibold text-slate-900 dark:text-white"
           >
-            Pilih Mode Pencatatan
+            {t.capture.panelTitle}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Catat pengeluaran &amp; pemasukan via suara, struk/bukti bayar, atau teks
+            {t.capture.panelSubtitle}
           </p>
         </div>
 
-        {/* Accessible 3-Tab Segmented Control */}
+        {/* Accessible 3-Tab Segmented Control (Spotlight Target 3) */}
         <div
+          data-tour="record-tabs"
           role="tablist"
-          aria-label="Mode pencatatan transaksi"
+          aria-label={t.capture.panelTitle}
           className="grid w-full grid-cols-3 rounded-xl bg-slate-100 p-1 dark:bg-slate-800"
         >
           <button
@@ -357,12 +359,12 @@ export function MultimodalInputPanel({
             onClick={() => handleSwitchTab('audio')}
             className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 sm:text-xs ${
               activeTab === 'audio'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
             <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Rekam Suara</span>
+            <span>{t.capture.tabAudio}</span>
           </button>
 
           <button
@@ -374,13 +376,12 @@ export function MultimodalInputPanel({
             onClick={() => handleSwitchTab('receipt')}
             className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 sm:text-xs ${
               activeTab === 'receipt'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
             <Receipt className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Foto Struk / Bukti Bayar</span>
-            <span className="sm:hidden">Struk / Bukti</span>
+            <span className="truncate">{t.capture.tabReceipt}</span>
           </button>
 
           <button
@@ -392,12 +393,12 @@ export function MultimodalInputPanel({
             onClick={() => handleSwitchTab('text')}
             className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 sm:text-xs ${
               activeTab === 'text'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
             <TypeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Prompt Cepat</span>
+            <span>{t.capture.tabText}</span>
           </button>
         </div>
       </div>
@@ -435,9 +436,7 @@ export function MultimodalInputPanel({
               </div>
 
               <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {isRecording
-                  ? 'Sedang merekam... Sebutkan pemasukan maupun pengeluaran sekaligus, misal "dapat kiriman 500rb, beli ayam geprek 18rb pakai QRIS, parkir 2rb".'
-                  : 'Tekan tombol di bawah untuk merekam pengeluaran & pemasukan harian dengan bahasa Indonesia santai.'}
+                {isRecording ? t.capture.audioRecordingStatus : t.capture.audioIntro}
               </p>
 
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
@@ -449,7 +448,7 @@ export function MultimodalInputPanel({
                     className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700 whitespace-nowrap"
                   >
                     <Mic className="h-4 w-4" aria-hidden="true" />
-                    <span>Mulai Rekam</span>
+                    <span>{t.capture.audioRecord}</span>
                   </button>
                 ) : (
                   <button
@@ -458,7 +457,7 @@ export function MultimodalInputPanel({
                     className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 whitespace-nowrap"
                   >
                     <Square className="h-4 w-4" aria-hidden="true" />
-                    <span>Hentikan Rekaman</span>
+                    <span>{t.capture.audioStop}</span>
                   </button>
                 )}
 
@@ -468,7 +467,7 @@ export function MultimodalInputPanel({
                   accept=".webm,.wav,.mp3,.m4a,.ogg,audio/*"
                   onChange={handleAudioUploadChange}
                   className="sr-only"
-                  aria-label="Unggah file audio transaksi"
+                  aria-label={t.capture.audioUpload}
                 />
                 <button
                   type="button"
@@ -477,24 +476,27 @@ export function MultimodalInputPanel({
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
                 >
                   <Upload className="h-4 w-4" aria-hidden="true" />
-                  <span>Unggah Audio</span>
+                  <span>{t.capture.audioUpload}</span>
                 </button>
               </div>
               <p className="mt-2.5 text-[11px] text-slate-400 dark:text-slate-500">
-                Mendukung .webm, .wav, .mp3, .m4a (maks. 10 MB)
+                .webm, .wav, .mp3, .m4a, .ogg (max 10 MB)
               </p>
             </div>
 
             {audioFile && (
               <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-800/60">
                 <div className="flex min-w-0 items-center gap-3">
-                  <FileAudio className="h-5 w-5 shrink-0 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+                  <FileAudio
+                    className="h-5 w-5 shrink-0 text-blue-600 dark:text-sky-400"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
                       {audioFile.name}
                     </p>
                     <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                      {(audioFile.size / 1024).toFixed(1)} KB
+                      {(audioFile.size / 1024).toFixed(1)} KB · {t.capture.audioFileReady}
                     </p>
                   </div>
                 </div>
@@ -504,13 +506,13 @@ export function MultimodalInputPanel({
                       controls
                       src={audioPreviewUrl}
                       className="h-8 max-w-[180px]"
-                      aria-label="Pratinjau rekaman audio"
+                      aria-label={t.capture.audioFileReady}
                     />
                   )}
                   <button
                     type="button"
                     onClick={() => clearSelectedAudio(true)}
-                    aria-label="Hapus audio terpilih"
+                    aria-label={t.capture.audioRemoveAria}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
@@ -529,12 +531,12 @@ export function MultimodalInputPanel({
                 {isAnalyzing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Menganalisis Suara...</span>
+                    <span>{t.capture.audioAnalyzing}</span>
                   </>
                 ) : (
                   <>
                     <Send className="h-4 w-4" aria-hidden="true" />
-                    <span>Analisis Audio</span>
+                    <span>{t.capture.audioAnalyzeBtn}</span>
                   </>
                 )}
               </button>
@@ -569,11 +571,10 @@ export function MultimodalInputPanel({
                   <ImagePlus className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
-                  Seret foto struk atau screenshot bukti bayar ke sini
+                  {t.capture.receiptDropTitle}
                 </p>
                 <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Mendukung struk kertas kasir &amp; screenshot digital QRIS, GoPay, OVO, DANA,
-                  ShopeePay, SeaBank, serta m-Banking BCA/Mandiri/BRI (JPG, PNG, WEBP · maks. 10 MB)
+                  {t.capture.receiptDropSub}
                 </p>
 
                 <input
@@ -582,7 +583,7 @@ export function MultimodalInputPanel({
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleReceiptInputChange}
                   className="sr-only"
-                  aria-label="Pilih foto struk atau screenshot bukti bayar"
+                  aria-label={t.capture.receiptPickFile}
                 />
                 <input
                   ref={receiptCameraInputRef}
@@ -591,7 +592,7 @@ export function MultimodalInputPanel({
                   capture="environment"
                   onChange={handleReceiptInputChange}
                   className="sr-only"
-                  aria-label="Ambil foto struk menggunakan kamera"
+                  aria-label={t.capture.receiptTakePhoto}
                 />
 
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -601,7 +602,7 @@ export function MultimodalInputPanel({
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 whitespace-nowrap"
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Pilih Gambar / Screenshot</span>
+                    <span>{t.capture.receiptPickFile}</span>
                   </button>
                   <button
                     type="button"
@@ -609,15 +610,7 @@ export function MultimodalInputPanel({
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
                   >
                     <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Kamera</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLoadSampleReceipt}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100/80 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-sky-300 dark:hover:bg-blue-950 whitespace-nowrap"
-                  >
-                    <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Coba Struk Contoh</span>
+                    <span>{t.capture.receiptTakePhoto}</span>
                   </button>
                 </div>
               </div>
@@ -627,7 +620,7 @@ export function MultimodalInputPanel({
                   {!receiptPreviewFailed ? (
                     <img
                       src={receiptPreviewUrl}
-                      alt="Pratinjau foto struk atau bukti bayar"
+                      alt={t.capture.tabReceipt}
                       referrerPolicy="no-referrer"
                       onError={() => setReceiptPreviewFailed(true)}
                       className="h-full w-full object-cover"
@@ -635,7 +628,7 @@ export function MultimodalInputPanel({
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center bg-slate-100 p-2 text-center text-[11px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                       <Receipt className="mb-1 h-5 w-5 text-slate-400" aria-hidden="true" />
-                      <span>Gambar siap dianalisis</span>
+                      <span>{t.capture.receiptPreviewFailed}</span>
                     </div>
                   )}
                 </div>
@@ -644,16 +637,16 @@ export function MultimodalInputPanel({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {receiptFile?.name ?? 'Bukti bayar terpilih'}
+                        {receiptFile?.name ?? t.capture.tabReceipt}
                       </p>
                       <p className="mt-0.5 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                        {receiptFile ? `${(receiptFile.size / 1024).toFixed(1)} KB` : 'Siap diproses'}
+                        {receiptFile ? `${(receiptFile.size / 1024).toFixed(1)} KB` : ''}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => clearSelectedReceipt(true)}
-                      aria-label="Hapus gambar terpilih"
+                      aria-label={t.capture.receiptChangeBtn}
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white"
                     >
                       <X className="h-4 w-4" aria-hidden="true" />
@@ -665,7 +658,7 @@ export function MultimodalInputPanel({
                       htmlFor="receipt-context-note"
                       className="block text-xs font-medium text-slate-700 dark:text-slate-300"
                     >
-                      Catatan tambahan (opsional)
+                      {t.capture.receiptNoteLabel}
                     </label>
                     <input
                       id="receipt-context-note"
@@ -673,14 +666,13 @@ export function MultimodalInputPanel({
                       value={receiptNote}
                       onChange={(e) => setReceiptNote(e.target.value)}
                       maxLength={300}
-                      placeholder="Misal: bayar pakai QRIS GoPay atau transfer masuk freelance"
+                      placeholder={t.capture.receiptNotePlaceholder}
                       className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500"
                     />
                   </div>
 
                   <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    Gemini Vision mendeteksi merchant/penerima, tanggal, sumber dana (QRIS, e-wallet,
-                    transfer bank), serta memisahkan biaya admin bila tertera.
+                    {t.capture.receiptIntro}
                   </p>
                 </div>
               </div>
@@ -695,12 +687,12 @@ export function MultimodalInputPanel({
                 {isAnalyzing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Membaca Bukti Bayar...</span>
+                    <span>{t.capture.receiptAnalyzing}</span>
                   </>
                 ) : (
                   <>
                     <Send className="h-4 w-4" aria-hidden="true" />
-                    <span>Analisis Struk / Bukti</span>
+                    <span>{t.capture.receiptAnalyzeBtn}</span>
                   </>
                 )}
               </button>
@@ -708,7 +700,7 @@ export function MultimodalInputPanel({
           </form>
         )}
 
-        {/* TAB 3: QUICK NATURAL PROMPT */}
+        {/* TAB 3: QUICK NATURAL TEXT */}
         {activeTab === 'text' && (
           <form
             role="tabpanel"
@@ -719,7 +711,7 @@ export function MultimodalInputPanel({
           >
             <div>
               <label htmlFor="quick-expense-textarea" className="sr-only">
-                Catatan pemasukan atau pengeluaran harian
+                {t.capture.textLabel}
               </label>
               <textarea
                 id="quick-expense-textarea"
@@ -730,16 +722,16 @@ export function MultimodalInputPanel({
                   if (errorMessage) setErrorMessage(null);
                 }}
                 maxLength={2000}
-                placeholder='Ketik bebas seperti di chat, misal: "Dapat kiriman 500rb transfer BCA, terus beli ayam geprek 18rb pakai QRIS dan parkir 2rb"'
+                placeholder={t.capture.textPlaceholder}
                 className="w-full resize-none rounded-xl border border-slate-300 bg-slate-50/50 px-4 py-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/50 dark:text-white dark:placeholder:text-slate-500 dark:focus:bg-slate-900"
               />
 
               <div className="mt-3">
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Contoh cepat sekali klik (termasuk pemasukan &amp; sumber dana):
+                  {t.capture.textExamplesTitle}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {QUICK_PROMPT_EXAMPLES.map((example, idx) => (
+                  {t.capture.quickPromptExamples.map((example, idx) => (
                     <button
                       key={idx}
                       type="button"
@@ -758,7 +750,7 @@ export function MultimodalInputPanel({
 
             <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-3 dark:border-slate-800">
               <span className="font-mono text-xs text-slate-400 tabular-nums dark:text-slate-500">
-                {promptText.length}/2000 karakter
+                {promptText.length}/2000 {t.capture.textCharUnit}
               </span>
               <button
                 type="submit"
@@ -768,12 +760,12 @@ export function MultimodalInputPanel({
                 {isAnalyzing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Menganalisis...</span>
+                    <span>{t.capture.textSubmitting}</span>
                   </>
                 ) : (
                   <>
                     <Send className="h-4 w-4" aria-hidden="true" />
-                    <span>Catat dengan AI</span>
+                    <span>{t.capture.textSubmitBtn}</span>
                   </>
                 )}
               </button>
@@ -790,13 +782,16 @@ export function MultimodalInputPanel({
           className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
         >
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+              aria-hidden="true"
+            />
             <p className="leading-relaxed">{errorMessage}</p>
           </div>
           <button
             type="button"
             onClick={() => setErrorMessage(null)}
-            aria-label="Tutup pesan kesalahan"
+            aria-label={t.common.close}
             className="text-rose-600 hover:text-rose-900 dark:text-rose-400 dark:hover:text-rose-200"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -811,13 +806,16 @@ export function MultimodalInputPanel({
           className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200"
         >
           <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+              aria-hidden="true"
+            />
             <p className="leading-relaxed">{successMessage}</p>
           </div>
           <button
             type="button"
             onClick={() => setSuccessMessage(null)}
-            aria-label="Tutup notifikasi berhasil"
+            aria-label={t.common.close}
             className="text-emerald-700 hover:text-emerald-950 dark:text-emerald-400 dark:hover:text-emerald-200"
           >
             <X className="h-4 w-4" aria-hidden="true" />

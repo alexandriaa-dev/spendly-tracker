@@ -5,16 +5,17 @@ import {
   ArrowRight,
   CalendarRange,
   CheckCircle2,
-  Database,
+  Compass,
   Loader2,
   Mic,
   Plus,
   Receipt,
   RefreshCw,
-  Sparkles,
+  TrendingUp,
   Type as TypeIcon,
 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import { useLanguage } from '../i18n/LanguageContext';
 import type {
   CategoryBreakdownItem,
   ExpenseTransaction,
@@ -47,43 +48,45 @@ interface DashboardPageProps {
   recentTransactions: ExpenseTransaction[];
   aiInsight: string;
   isLoadingData: boolean;
-  isSeedingSample: boolean;
-  onLoadSampleData: () => void;
+  showWeeklySummary: boolean;
+  forceShowWeeklySummary?: boolean;
   onNavigate: (page: PageRoute) => void;
   onEditTransaction: (tx: ExpenseTransaction) => void;
   onInspectNeedsReview: () => void;
 }
 
 function SourceTag({ source }: { source: InputSource }) {
+  const { tSource } = useLanguage();
   const Icon = source === 'Suara' ? Mic : source === 'Struk' ? Receipt : TypeIcon;
   return (
     <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
       <Icon className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
-      <span>{source}</span>
+      <span>{tSource(source)}</span>
     </span>
   );
 }
 
 function ConfidenceText({ confidence }: { confidence: ExpenseTransaction['confidence'] }) {
+  const { tConfidence } = useLanguage();
   if (confidence === 'Perlu Cek') {
     return (
       <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Perlu Cek</span>
+        <span>{tConfidence(confidence)}</span>
       </span>
     );
   }
   if (confidence === 'Sedang') {
     return (
       <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
-        Sedang
+        {tConfidence(confidence)}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>Tinggi</span>
+      <span>{tConfidence(confidence)}</span>
     </span>
   );
 }
@@ -101,23 +104,25 @@ export function DashboardPage({
   recentTransactions,
   aiInsight,
   isLoadingData,
-  isSeedingSample,
-  onLoadSampleData,
+  showWeeklySummary,
+  forceShowWeeklySummary = false,
   onNavigate,
   onEditTransaction,
   onInspectNeedsReview,
 }: DashboardPageProps) {
+  const { language, t, tCategory, tFunding, tSource } = useLanguage();
   const [greetingClock, setGreetingClock] = useState(() => ({
-    clock: getRealtimeGreetingState(new Date()),
+    clock: getRealtimeGreetingState(new Date(), undefined, language),
     seed: Math.random(),
   }));
 
   useEffect(() => {
     const syncClock = () => {
-      const next = getRealtimeGreetingState(new Date());
+      const next = getRealtimeGreetingState(new Date(), undefined, language);
       setGreetingClock((prev) => {
         if (
           prev.clock.dateIso === next.dateIso &&
+          prev.clock.dateLabel === next.dateLabel &&
           prev.clock.hour === next.hour &&
           prev.clock.minute === next.minute &&
           prev.clock.timeLabel === next.timeLabel
@@ -146,16 +151,27 @@ export function DashboardPage({
       window.removeEventListener('focus', syncClock);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [language]);
 
   const clockState = greetingClock.clock;
   const dynamicGreeting = useMemo(
-    () => getDynamicIndonesianGreeting(userDisplayName, clockState.hour, greetingClock.seed),
-    [userDisplayName, clockState.hour, greetingClock.seed]
+    () =>
+      getDynamicIndonesianGreeting(userDisplayName, clockState.hour, greetingClock.seed, language),
+    [userDisplayName, clockState.hour, greetingClock.seed, language]
   );
   const topSource = [...sourceBreakdown].sort((a, b) => b.count - a.count)[0];
   const isNetSurplus = metrics.netCashflowIdr >= 0;
   const isWeeklySurplus = weeklySummary.netCashflowIdr >= 0;
+  const shouldRenderWeekly = showWeeklySummary || forceShowWeeklySummary;
+
+  const localizedChartData = useMemo(
+    () =>
+      categoryBreakdown.map((item) => ({
+        ...item,
+        displayCategory: tCategory(item.category),
+      })),
+    [categoryBreakdown, tCategory]
+  );
 
   if (isLoadingData) {
     return (
@@ -173,7 +189,7 @@ export function DashboardPage({
           {[0, 1, 2, 3].map((idx) => (
             <div
               key={idx}
-              className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90"
+              className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90"
             >
               <div className="h-3 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
               <div className="mt-3 h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
@@ -182,25 +198,13 @@ export function DashboardPage({
           ))}
         </div>
 
-        <div className="rounded-2xl border border-slate-200/80 bg-white/90 p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="rounded-2xl border border-slate-200/80 bg-white/90 p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900/90">
           <div className="h-5 w-48 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {[0, 1, 2].map((idx) => (
               <div
                 key={idx}
                 className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/70"
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white/90 p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
-          <div className="h-5 w-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-          <div className="mt-4 space-y-3">
-            {[0, 1, 2].map((idx) => (
-              <div
-                key={idx}
-                className="h-14 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/70"
               />
             ))}
           </div>
@@ -218,7 +222,7 @@ export function DashboardPage({
             data-testid="dashboard-realtime-clock"
             className="text-xs font-semibold tabular-nums text-blue-600 dark:text-sky-400"
           >
-            Ringkasan Harian · {clockState.dateLabel} · {clockState.timeLabel}
+            {t.dashboard.dailySummaryEyebrow} · {clockState.dateLabel} · {clockState.timeLabel}
           </p>
           <h1
             data-testid="dashboard-greeting-heading"
@@ -227,7 +231,7 @@ export function DashboardPage({
             {dynamicGreeting}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-            Catat pemasukan dan pengeluaran dari suara, struk kertas, maupun bukti bayar digital.
+            {t.dashboard.subtitle}
           </p>
         </div>
 
@@ -237,26 +241,22 @@ export function DashboardPage({
           className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Catat Transaksi</span>
+          <span>{t.dashboard.ctaRecord}</span>
         </button>
       </div>
 
-      {/* Clean Onboarding Banner for Empty Accounts */}
+      {/* Clean Empty-State Banner for New Accounts (Zero Sample Data Button) */}
       {metrics.transactionCount === 0 && (
         <section
           data-testid="empty-account-onboarding"
-          className="flex flex-col justify-between gap-4 rounded-2xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-slate-50 p-5 shadow-xs sm:flex-row sm:items-center sm:p-6 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-slate-900"
+          className="flex flex-col justify-between gap-4 rounded-2xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-slate-50 p-5 shadow-sm sm:flex-row sm:items-center sm:p-6 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-slate-900"
         >
           <div className="max-w-xl">
-            <p className="text-xs font-semibold text-blue-700 dark:text-sky-400">
-              Akun Anda Siap Digunakan
-            </p>
-            <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-              Belum ada transaksi di akun ini
+            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+              {t.dashboard.emptyBannerTitle}
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Mulai catat pengeluaran atau pemasukan pertama Anda lewat suara, foto struk, atau teks
-              cepat — atau muat 9 transaksi contoh Indonesia untuk mencoba seluruh fitur analitik.
+              {t.dashboard.emptyBannerDesc}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -266,26 +266,7 @@ export function DashboardPage({
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Catat Pengeluaran Pertama</span>
-            </button>
-            <button
-              type="button"
-              onClick={onLoadSampleData}
-              disabled={isSeedingSample}
-              data-testid="dashboard-load-sample-btn"
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-            >
-              {isSeedingSample ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <span>Memuat Contoh...</span>
-                </>
-              ) : (
-                <>
-                  <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Muat Data Contoh</span>
-                </>
-              )}
+              <span>{t.dashboard.emptyBannerCta}</span>
             </button>
           </div>
         </section>
@@ -305,10 +286,8 @@ export function DashboardPage({
             />
             <div>
               <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
-                {metrics.needsReviewCount} transaksi bertanda Perlu Cek
-              </p>
-              <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-200/80">
-                Ada nominal dari struk buram atau audio kurang jelas yang sebaiknya dikonfirmasi.
+                {t.dashboard.needsReviewSinglePrefix} {metrics.needsReviewCount}{' '}
+                {t.dashboard.needsReviewSuffix}
               </p>
             </div>
           </div>
@@ -318,224 +297,249 @@ export function DashboardPage({
             onClick={onInspectNeedsReview}
             className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-amber-950 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 whitespace-nowrap shrink-0"
           >
-            <span>Periksa Sekarang</span>
+            <span>{t.dashboard.inspectNow}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* 4-Card KPI Bento Grid */}
-      <section aria-label="Ringkasan metrik utama" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {/* KPI 1: Total Pemasukan */}
-        <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Total Pemasukan
-          </p>
-          <p
-            data-testid="kpi-total-income"
-            className="mt-2.5 font-mono text-2xl font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400"
-          >
-            +{formatIdr(metrics.totalIncomeIdr)}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono font-semibold text-slate-700 tabular-nums dark:text-slate-300">
-              {metrics.incomeCount}
-            </span>{' '}
-            transaksi pemasukan tercatat
-          </p>
-        </article>
-
-        {/* KPI 2: Total Pengeluaran */}
-        <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Total Pengeluaran
-          </p>
-          <p
-            data-testid="kpi-total-amount"
-            className="mt-2.5 font-mono text-2xl font-bold tracking-tight text-rose-600 tabular-nums dark:text-rose-400"
-          >
-            -{formatIdr(metrics.totalExpenseIdr)}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            Hari ini{' '}
-            <span className="font-mono font-semibold text-blue-600 tabular-nums dark:text-sky-400">
-              {formatIdr(metrics.todayAmountIdr)}
-            </span>
-          </p>
-        </article>
-
-        {/* KPI 3: Saldo / Arus Kas Bersih */}
-        <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Saldo / Arus Kas Bersih
-          </p>
-          <p
-            data-testid="kpi-net-cashflow"
-            className={`mt-2.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
-              isNetSurplus
-                ? 'text-blue-700 dark:text-sky-400'
-                : 'text-amber-600 dark:text-amber-400'
-            }`}
-          >
-            {metrics.netCashflowIdr > 0
-              ? `+${formatIdr(metrics.netCashflowIdr)}`
-              : formatIdr(metrics.netCashflowIdr)}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            {isNetSurplus ? (
-              <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                Arus kas surplus positif
-              </span>
-            ) : (
-              <span className="font-medium text-amber-700 dark:text-amber-400">
-                Pengeluaran melampaui pemasukan
-              </span>
-            )}
-          </p>
-        </article>
-
-        {/* KPI 4: Jumlah Transaksi */}
-        <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Jumlah Transaksi
-          </p>
-          <p
-            data-testid="kpi-transaction-count"
-            className="mt-2.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white"
-          >
-            {metrics.transactionCount}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            {metrics.incomeCount} masuk · {metrics.expenseCount} keluar
-            {metrics.topCategory.name ? ` · Top ${metrics.topCategory.sharePercent}%` : ''}
-          </p>
-        </article>
-      </section>
-
-      {/* Prominent Weekly Cashflow Summary Card (Ringkasan 7 Hari Terakhir) */}
-      <section
-        aria-labelledby="weekly-summary-title"
-        data-testid="weekly-summary-card"
-        className="rounded-2xl border border-blue-200/80 bg-gradient-to-br from-white via-blue-50/40 to-slate-50 p-5 shadow-xs backdrop-blur-sm sm:p-6 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30"
-      >
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-sky-400/15 dark:text-sky-400">
-              <CalendarRange className="h-4.5 w-4.5" aria-hidden="true" />
-            </span>
-            <div>
-              <h2
-                id="weekly-summary-title"
-                className="text-base font-semibold text-slate-900 dark:text-white"
-              >
-                Ringkasan 7 Hari Terakhir
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Periode{' '}
-                <span className="font-mono tabular-nums">
-                  {formatDateId(weeklySummary.startDateIso)} – {formatDateId(weeklySummary.endDateIso)}
-                </span>{' '}
-                · {weeklySummary.transactionCount} transaksi
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            data-testid="refresh-weekly-ai-btn"
-            onClick={onRefreshWeeklyAi}
-            disabled={weeklyAiLoading || weeklySummary.transactionCount === 0}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-700 shadow-2xs transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-          >
-            {weeklyAiLoading ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>Memperbarui AI...</span>
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Perbarui Ringkasan AI</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* 3 Crisp Weekly Metric Items */}
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Pemasukan (7 Hari)
+      {/* Spotlight Target 1: KPI Bento Grid + 7-Day Cashflow Summary */}
+      <div data-tour="dashboard-summary" className="space-y-6 rounded-2xl">
+        {/* 4-Card KPI Bento Grid */}
+        <section
+          aria-label={t.dashboard.dailySummaryEyebrow}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          {/* KPI 1: Total Income */}
+          <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.dashboard.kpiIncome}
             </p>
             <p
-              data-testid="weekly-income-amount"
-              className="mt-1.5 font-mono text-lg font-bold text-emerald-600 tabular-nums dark:text-emerald-400"
+              data-testid="kpi-total-income"
+              className="mt-2.5 font-mono text-2xl font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400"
             >
-              +{formatIdr(weeklySummary.incomeIdr)}
+              +{formatIdr(metrics.totalIncomeIdr)}
             </p>
-          </div>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-mono font-semibold text-slate-700 tabular-nums dark:text-slate-300">
+                {metrics.incomeCount}
+              </span>{' '}
+              {t.dashboard.kpiRecordsOf}
+            </p>
+          </article>
 
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Pengeluaran (7 Hari)
+          {/* KPI 2: Total Expenses */}
+          <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.dashboard.kpiExpense}
             </p>
             <p
-              data-testid="weekly-expense-amount"
-              className="mt-1.5 font-mono text-lg font-bold text-rose-600 tabular-nums dark:text-rose-400"
+              data-testid="kpi-total-amount"
+              className="mt-2.5 font-mono text-2xl font-bold tracking-tight text-rose-600 tabular-nums dark:text-rose-400"
             >
-              -{formatIdr(weeklySummary.expenseIdr)}
+              -{formatIdr(metrics.totalExpenseIdr)}
             </p>
-          </div>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {t.common.today}{' '}
+              <span className="font-mono font-semibold text-blue-600 tabular-nums dark:text-sky-400">
+                {formatIdr(metrics.todayAmountIdr)}
+              </span>
+            </p>
+          </article>
 
-          <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Arus Kas Bersih (7 Hari)
+          {/* KPI 3: Net Cashflow */}
+          <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.dashboard.kpiNet}
             </p>
             <p
-              data-testid="weekly-net-amount"
-              className={`mt-1.5 font-mono text-lg font-bold tabular-nums ${
-                isWeeklySurplus
+              data-testid="kpi-net-cashflow"
+              className={`mt-2.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
+                isNetSurplus
                   ? 'text-blue-700 dark:text-sky-400'
                   : 'text-amber-600 dark:text-amber-400'
               }`}
             >
-              {weeklySummary.netCashflowIdr > 0
-                ? `+${formatIdr(weeklySummary.netCashflowIdr)}`
-                : formatIdr(weeklySummary.netCashflowIdr)}
+              {metrics.netCashflowIdr > 0
+                ? `+${formatIdr(metrics.netCashflowIdr)}`
+                : formatIdr(metrics.netCashflowIdr)}
             </p>
-          </div>
-        </div>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {isNetSurplus ? (
+                <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                  {t.dashboard.kpiPositiveCashflow}
+                </span>
+              ) : (
+                <span className="font-medium text-amber-700 dark:text-amber-400">
+                  {t.dashboard.kpiExpenseHigher}
+                </span>
+              )}
+            </p>
+          </article>
 
-        {/* Weekly Summary Text + AI Fresh Commentary */}
-        <div className="mt-4 rounded-xl border border-slate-200/70 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-sky-400">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{weeklyAiSummary ? 'Komentar AI Mingguan Terbaru' : 'Ringkasan Arus Kas Mingguan'}</span>
-          </div>
-          <p
-            data-testid="weekly-summary-text"
-            className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-200"
-          >
-            {weeklyAiSummary ?? weeklySummary.summaryText}
-          </p>
-          {weeklyAiError && (
+          {/* KPI 4: Top Spending Category */}
+          <article className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm transition-transform duration-150 hover:-translate-y-0.5 dark:border-slate-800 dark:bg-slate-900/90">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.dashboard.kpiTopCategory}
+            </p>
             <p
-              role="alert"
-              className="mt-2 flex items-center gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+              data-testid="kpi-transaction-count"
+              className="mt-2.5 truncate text-lg font-bold tracking-tight text-slate-900 dark:text-white"
             >
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{weeklyAiError}</span>
+              {metrics.topCategory.name ? tCategory(metrics.topCategory.name) : t.common.none}
             </p>
-          )}
-        </div>
-      </section>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {metrics.topCategory.name ? (
+                <>
+                  <span className="font-mono font-semibold text-blue-600 tabular-nums dark:text-sky-400">
+                    {metrics.topCategory.sharePercent}%
+                  </span>{' '}
+                  {t.dashboard.kpiOfTotalExpense} ·{' '}
+                  <span className="font-mono tabular-nums">{metrics.transactionCount}</span>{' '}
+                  {t.common.transactionsUnit}
+                </>
+              ) : (
+                <>
+                  <span className="font-mono font-semibold tabular-nums">
+                    {metrics.transactionCount}
+                  </span>{' '}
+                  {t.dashboard.kpiTotalRecords}
+                </>
+              )}
+            </p>
+          </article>
+        </section>
 
-      {/* 2-Column Visual Section: Category Donut Chart + Executive AI Insight Card */}
+        {/* Prominent Weekly Cashflow Summary Card */}
+        {shouldRenderWeekly && (
+          <section
+            aria-labelledby="weekly-summary-title"
+            data-testid="weekly-summary-card"
+            className="rounded-2xl border border-blue-200/80 bg-gradient-to-br from-white via-blue-50/40 to-slate-50 p-5 shadow-sm backdrop-blur-sm sm:p-6 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30"
+          >
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-sky-400/15 dark:text-sky-400">
+                  <CalendarRange className="h-[18px] w-[18px]" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2
+                    id="weekly-summary-title"
+                    className="text-base font-semibold text-slate-900 dark:text-white"
+                  >
+                    {t.dashboard.weeklyTitle}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono tabular-nums">
+                      {formatDateId(weeklySummary.startDateIso, language)} –{' '}
+                      {formatDateId(weeklySummary.endDateIso, language)}
+                    </span>{' '}
+                    · {weeklySummary.transactionCount} {t.common.transactionsUnit}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="refresh-weekly-ai-btn"
+                onClick={onRefreshWeeklyAi}
+                disabled={weeklyAiLoading || weeklySummary.transactionCount === 0}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-700 shadow-sm transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              >
+                {weeklyAiLoading ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>{t.dashboard.weeklyRefreshing}</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.dashboard.weeklyRefreshBtn}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* 3 Crisp Weekly Metric Items */}
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {t.dashboard.weeklyIncome}
+                </p>
+                <p
+                  data-testid="weekly-income-amount"
+                  className="mt-1.5 font-mono text-lg font-bold text-emerald-600 tabular-nums dark:text-emerald-400"
+                >
+                  +{formatIdr(weeklySummary.incomeIdr)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {t.dashboard.weeklyExpense}
+                </p>
+                <p
+                  data-testid="weekly-expense-amount"
+                  className="mt-1.5 font-mono text-lg font-bold text-rose-600 tabular-nums dark:text-rose-400"
+                >
+                  -{formatIdr(weeklySummary.expenseIdr)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {t.dashboard.weeklyNet}
+                </p>
+                <p
+                  data-testid="weekly-net-amount"
+                  className={`mt-1.5 font-mono text-lg font-bold tabular-nums ${
+                    isWeeklySurplus
+                      ? 'text-blue-700 dark:text-sky-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {weeklySummary.netCashflowIdr > 0
+                    ? `+${formatIdr(weeklySummary.netCashflowIdr)}`
+                    : formatIdr(weeklySummary.netCashflowIdr)}
+                </p>
+              </div>
+            </div>
+
+            {/* Weekly Summary Text */}
+            <div className="mt-4 rounded-xl border border-slate-200/70 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-sky-400">
+                <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {weeklyAiSummary ? t.dashboard.weeklyLatestNote : t.dashboard.weeklyCashflowNote}
+                </span>
+              </div>
+              <p
+                data-testid="weekly-summary-text"
+                className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-200"
+              >
+                {weeklyAiSummary ?? weeklySummary.summaryText}
+              </p>
+              {weeklyAiError && (
+                <p
+                  role="alert"
+                  className="mt-2 flex items-center gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{weeklyAiError}</span>
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* 2-Column Visual Section: Category Donut Chart + Financial Highlights Card */}
       <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
         {/* Category Donut Chart */}
         <section
           aria-labelledby="beranda-chart-title"
-          className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm sm:p-6 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900/90"
+          className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm sm:p-6 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900/90"
         >
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -543,10 +547,10 @@ export function DashboardPage({
                 id="beranda-chart-title"
                 className="text-base font-semibold text-slate-900 dark:text-white"
               >
-                Distribusi Pengeluaran per Kategori
+                {t.dashboard.chartTitle}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Proporsi belanja otomatis berdasarkan kategori pengeluaran
+                {t.dashboard.chartSubtitle}
               </p>
             </div>
             <button
@@ -554,18 +558,18 @@ export function DashboardPage({
               onClick={() => onNavigate('analitik')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-sky-400 dark:hover:text-sky-300 whitespace-nowrap"
             >
-              <span>Detail</span>
+              <span>{t.dashboard.chartDetailLink}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
 
-          {categoryBreakdown.length === 0 ? (
+          {localizedChartData.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Grafik kategori belum tersedia
+                {t.common.noDataYet}
               </p>
               <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-                Mulai catat pengeluaran lewat menu Catat AI untuk melihat komposisi kategori.
+                {t.dashboard.chartEmpty}
               </p>
             </div>
           ) : (
@@ -574,9 +578,9 @@ export function DashboardPage({
                 <ResponsiveContainer width="100%" height={220}>
                   <PieChart>
                     <Pie
-                      data={categoryBreakdown}
+                      data={localizedChartData}
                       dataKey="amountIdr"
-                      nameKey="category"
+                      nameKey="displayCategory"
                       cx="50%"
                       cy="50%"
                       innerRadius={60}
@@ -585,7 +589,7 @@ export function DashboardPage({
                       strokeWidth={0}
                       isAnimationActive={false}
                     >
-                      {categoryBreakdown.map((entry) => (
+                      {localizedChartData.map((entry) => (
                         <Cell key={entry.category} fill={entry.color} />
                       ))}
                     </Pie>
@@ -606,16 +610,16 @@ export function DashboardPage({
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Pengeluaran
+                    {t.dashboard.chartCenterLabel}
                   </span>
                   <span className="font-mono text-sm font-bold text-slate-900 tabular-nums dark:text-white">
-                    {formatCompactIdr(metrics.totalExpenseIdr)}
+                    {formatCompactIdr(metrics.totalExpenseIdr, language)}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-3 sm:col-span-7">
-                {categoryBreakdown.map((item) => (
+                {localizedChartData.map((item) => (
                   <div
                     key={item.category}
                     className="flex items-center justify-between gap-3 text-xs"
@@ -627,7 +631,7 @@ export function DashboardPage({
                         aria-hidden="true"
                       />
                       <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                        {item.category}
+                        {item.displayCategory}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
@@ -645,37 +649,43 @@ export function DashboardPage({
           )}
         </section>
 
-        {/* Executive AI Insight Card */}
+        {/* Standalone Financial Highlights Card */}
         <section
           aria-labelledby="beranda-insight-title"
           data-testid="ai-insight-banner"
-          className="flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 p-6 text-white shadow-sm lg:col-span-5"
+          className="flex flex-col justify-between rounded-2xl border border-blue-200/80 bg-gradient-to-br from-blue-50 via-white to-indigo-50/70 p-6 text-slate-900 shadow-sm lg:col-span-5 dark:border-slate-800/80 dark:from-slate-900 dark:via-blue-950 dark:to-slate-900 dark:text-white"
         >
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <h2 id="beranda-insight-title">Insight AI Spendly</h2>
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-sky-300">
+              <Compass className="h-4 w-4" aria-hidden="true" />
+              <h2 id="beranda-insight-title">{t.dashboard.highlightsTitle}</h2>
             </div>
 
-            <p className="mt-4 text-[15px] leading-relaxed font-medium text-slate-100">
+            <p className="mt-4 text-[15px] leading-relaxed font-medium text-slate-700 dark:text-slate-100">
               {aiInsight}
             </p>
           </div>
 
-          <div className="mt-6 space-y-4 border-t border-white/10 pt-5">
+          <div className="mt-6 space-y-4 border-t border-blue-200/70 pt-5 dark:border-white/10">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <p className="text-[11px] text-slate-400">Mode Terfavorit</p>
-                <p className="mt-1 text-sm font-semibold text-white">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.dashboard.highlightsFavoriteMode}
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
                   {topSource && topSource.count > 0
-                    ? `${topSource.source} (${topSource.sharePercent}%)`
-                    : 'Belum ada'}
+                    ? `${tSource(topSource.source)} (${topSource.sharePercent}%)`
+                    : t.common.none}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] text-slate-400">Sumber Dana Utama</p>
-                <p className="mt-1 truncate text-sm font-semibold text-sky-300">
-                  {weeklySummary.topFundingSource.name ?? 'Belum ada'}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.dashboard.highlightsTopFunding}
+                </p>
+                <p className="mt-1 truncate text-sm font-semibold text-blue-700 dark:text-sky-300">
+                  {weeklySummary.topFundingSource.name
+                    ? tFunding(weeklySummary.topFundingSource.name)
+                    : t.common.none}
                 </p>
               </div>
             </div>
@@ -683,9 +693,9 @@ export function DashboardPage({
             <button
               type="button"
               onClick={() => onNavigate('analitik')}
-              className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600/10 px-4 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-600/15 focus-visible:outline-2 focus-visible:outline-blue-600 dark:bg-white/10 dark:text-white dark:hover:bg-white/15 dark:focus-visible:outline-sky-400"
             >
-              <span>Tanya Spendly & Analitik</span>
+              <span>{t.dashboard.highlightsCta}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -695,7 +705,7 @@ export function DashboardPage({
       {/* Recent 5 Transactions Preview */}
       <section
         aria-labelledby="beranda-recent-title"
-        className="rounded-2xl border border-slate-200/80 bg-white/90 shadow-xs backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90"
+        className="rounded-2xl border border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90"
       >
         <div className="flex items-center justify-between gap-4 border-b border-slate-200/70 px-5 py-4 sm:px-6 dark:border-slate-800">
           <div>
@@ -703,10 +713,10 @@ export function DashboardPage({
               id="beranda-recent-title"
               className="text-base font-semibold text-slate-900 dark:text-white"
             >
-              Transaksi Terbaru
+              {t.dashboard.recentTitle}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              5 pencatatan terakhir lengkap dengan label sumber dana dan tipe transaksi
+              {t.dashboard.recentSubtitle}
             </p>
           </div>
 
@@ -715,7 +725,7 @@ export function DashboardPage({
             onClick={() => onNavigate('riwayat')}
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50 dark:text-sky-400 dark:hover:bg-slate-800 whitespace-nowrap"
           >
-            <span>Lihat Semua</span>
+            <span>{t.dashboard.recentSeeAll}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
@@ -723,10 +733,10 @@ export function DashboardPage({
         {recentTransactions.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
             <p className="text-sm font-semibold text-slate-900 dark:text-white">
-              Belum ada transaksi tersimpan
+              {t.dashboard.recentEmptyTitle}
             </p>
             <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
-              Mulai catat pemasukan atau pengeluaran lewat suara, struk/bukti bayar, atau teks singkat.
+              {t.dashboard.recentEmptyDesc}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -735,25 +745,7 @@ export function DashboardPage({
                 className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Catat Pengeluaran Pertama</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLoadSampleData}
-                disabled={isSeedingSample}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
-              >
-                {isSeedingSample ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span>Memuat...</span>
-                  </>
-                ) : (
-                  <>
-                    <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Muat Data Contoh</span>
-                  </>
-                )}
+                <span>{t.dashboard.recentEmptyCta}</span>
               </button>
             </div>
           </div>
@@ -777,11 +769,13 @@ export function DashboardPage({
                     {tx.type === 'Pemasukan' && <TransactionTypeBadge type={tx.type} />}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>{tx.category}</span>
+                    <span>{tCategory(tx.category)}</span>
                     <span aria-hidden="true">·</span>
                     <FundingSourceBadge source={tx.funding_source} />
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{formatDateId(tx.date)}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatDateId(tx.date, language)}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <SourceTag source={tx.source} />
                   </div>

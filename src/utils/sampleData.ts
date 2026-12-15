@@ -14,7 +14,7 @@ export const TANYA_SPENDLY_SUGGESTIONS: readonly string[] = [
   'Minggu ini paling boros di mana?',
   'Berapa total pengeluaran lewat QRIS / E-Wallet?',
   'Bandingkan pemasukan dan pengeluaran saya 7 hari terakhir',
-  'Kalau mau hemat Rp100rb minggu depan, pos apa yang paling realistis dikurangi?',
+  'Bagaimana cara mencatat pakai foto struk atau QRIS?',
 ] as const;
 
 export const INITIAL_AI_INSIGHT =

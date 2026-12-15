@@ -9,7 +9,7 @@ const TANYA_SPENDLY_SUGGESTIONS = [
   "Minggu ini paling boros di mana?",
   "Berapa total pengeluaran lewat QRIS / E-Wallet?",
   "Bandingkan pemasukan dan pengeluaran saya 7 hari terakhir",
-  "Kalau mau hemat Rp100rb minggu depan, pos apa yang paling realistis dikurangi?"
+  "Bagaimana cara mencatat pakai foto struk atau QRIS?"
 ];
 const INITIAL_AI_INSIGHT = "Arus kas 7 hari terakhir masih surplus Rp 918.000 dengan pemasukan Rp 1.200.000 dan pengeluaran Rp 282.000. Pos belanja terbesar ada di Makanan & Minuman (28%), dan terdapat 1 nota pasar bertanda Perlu Cek untuk diverifikasi.";
 function createSampleTransactions() {

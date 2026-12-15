@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, Trash2, X } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 import {
   FUNDING_SOURCES,
   TRANSACTION_TYPES,
@@ -34,6 +35,8 @@ export function EditTransactionModal({
   onSave,
   onDelete,
 }: EditTransactionModalProps) {
+  const { language, t, tCategory, tFunding, tType, tSource, tConfidence } = useLanguage();
+
   const [txType, setTxType] = useState<TransactionType>('Pengeluaran');
   const [item, setItem] = useState('');
   const [category, setCategory] = useState<TransactionCategory>('Makanan & Minuman');
@@ -43,6 +46,7 @@ export function EditTransactionModal({
   const [notes, setNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (!transaction) return;
@@ -81,18 +85,18 @@ export function EditTransactionModal({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!transaction || isSubmitting) return;
+    if (!transaction || isSubmitting || isDeleting) return;
     const trimmedItem = item.trim();
     if (!trimmedItem) {
-      setValidationError('Nama item transaksi tidak boleh kosong.');
+      setValidationError(t.capture.itemRequiredError);
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setValidationError('Nominal transaksi harus lebih besar dari Rp 0.');
+      setValidationError(t.capture.amountPositiveError);
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
-      setValidationError('Format tanggal tidak valid.');
+      setValidationError(t.capture.dateInvalidError);
       return;
     }
 
@@ -110,29 +114,27 @@ export function EditTransactionModal({
         markVerified: true,
       });
     } catch (err) {
-      setValidationError(
-        err instanceof Error ? err.message : 'Gagal menyimpan perubahan transaksi.'
-      );
+      setValidationError(err instanceof Error ? err.message : t.capture.saveRowError);
     } finally {
       setIsSubmitting(false);
     }
   }
 
   async function handleDeleteClick() {
-    if (!transaction || isSubmitting) return;
-    setIsSubmitting(true);
+    if (!transaction || isSubmitting || isDeleting) return;
+    setIsDeleting(true);
     setValidationError(null);
     try {
       await onDelete(transaction.id);
       onClose();
     } catch (err) {
-      setValidationError(
-        err instanceof Error ? err.message : 'Gagal menghapus transaksi.'
-      );
+      setValidationError(err instanceof Error ? err.message : t.common.dbDeleteError);
     } finally {
-      setIsSubmitting(false);
+      setIsDeleting(false);
     }
   }
+
+  const busy = isSubmitting || isDeleting;
 
   return (
     <div
@@ -153,16 +155,17 @@ export function EditTransactionModal({
               id="edit-tx-modal-title"
               className="text-lg font-bold text-slate-900 dark:text-white"
             >
-              {isNeedsReview ? 'Periksa & Verifikasi Transaksi' : 'Edit Detail Transaksi'}
+              {isNeedsReview ? t.history.editModalVerifyTitle : t.history.editModalEditTitle}
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Sumber: {transaction.source} · Status saat ini: {transaction.confidence}
+              {t.history.editModalMetaPrefix} {tSource(transaction.source)} ·{' '}
+              {t.history.editModalMetaStatus} {tConfidence(transaction.confidence)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog transaksi"
+            aria-label={t.common.close}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -171,11 +174,14 @@ export function EditTransactionModal({
 
         {isNeedsReview && (
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-xs text-rose-950 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+              aria-hidden="true"
+            />
             <p className="leading-relaxed">
               {transaction.notes
-                ? `Catatan AI: ${transaction.notes}`
-                : 'Item ini ditandai Perlu Cek. Pastikan tipe, nama item, sumber dana, kategori, dan nominal Rupiah sudah benar.'}
+                ? `${t.history.editModalNotePrefix} ${transaction.notes}`
+                : t.history.editModalNeedsReviewFallback}
             </p>
           </div>
         )}
@@ -184,23 +190,23 @@ export function EditTransactionModal({
           {/* Transaction Type Segmented Control */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Tipe Transaksi
+              {t.history.editModalTypeLabel}
             </span>
             <div className="mt-1.5 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-              {TRANSACTION_TYPES.map((t) => (
+              {TRANSACTION_TYPES.map((typeOption) => (
                 <button
-                  key={t}
+                  key={typeOption}
                   type="button"
-                  onClick={() => handleTypeChange(t)}
+                  onClick={() => handleTypeChange(typeOption)}
                   className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
-                    txType === t
-                      ? t === 'Pemasukan'
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                    txType === typeOption
+                      ? typeOption === 'Pemasukan'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  {t}
+                  {tType(typeOption)}
                 </button>
               ))}
             </div>
@@ -211,17 +217,18 @@ export function EditTransactionModal({
               htmlFor="edit-tx-item"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
-              Nama Item / Keterangan
+              {t.history.editModalItemLabel}
             </label>
             <input
               id="edit-tx-item"
               type="text"
               value={item}
+              placeholder={t.history.editModalItemPlaceholder}
               onChange={(e) => {
                 setItem(e.target.value);
                 setValidationError(null);
               }}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500"
             />
           </div>
 
@@ -231,7 +238,7 @@ export function EditTransactionModal({
                 htmlFor="edit-tx-amount"
                 className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Nominal (Rupiah)
+                {t.history.editModalAmountLabel}
               </label>
               <input
                 id="edit-tx-amount"
@@ -247,7 +254,8 @@ export function EditTransactionModal({
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
               <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                Pratinjau: {formatIdr(Number.isFinite(parsedAmount) ? parsedAmount : 0)}
+                {language === 'en' ? 'Preview:' : 'Pratinjau:'}{' '}
+                {formatIdr(Number.isFinite(parsedAmount) ? parsedAmount : 0)}
               </p>
             </div>
 
@@ -256,7 +264,7 @@ export function EditTransactionModal({
                 htmlFor="edit-tx-date"
                 className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Tanggal Transaksi
+                {t.history.editModalDateLabel}
               </label>
               <input
                 id="edit-tx-date"
@@ -274,7 +282,7 @@ export function EditTransactionModal({
                 htmlFor="edit-tx-category"
                 className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Kategori
+                {t.history.editModalCategoryLabel}
               </label>
               <select
                 id="edit-tx-category"
@@ -284,7 +292,7 @@ export function EditTransactionModal({
               >
                 {availableCategories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {tCategory(cat)}
                   </option>
                 ))}
               </select>
@@ -295,7 +303,7 @@ export function EditTransactionModal({
                 htmlFor="edit-tx-funding"
                 className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Sumber Dana
+                {t.history.editModalFundingLabel}
               </label>
               <select
                 id="edit-tx-funding"
@@ -305,7 +313,7 @@ export function EditTransactionModal({
               >
                 {FUNDING_SOURCES.map((fs) => (
                   <option key={fs} value={fs}>
-                    {fs}
+                    {tFunding(fs)}
                   </option>
                 ))}
               </select>
@@ -317,7 +325,7 @@ export function EditTransactionModal({
               htmlFor="edit-tx-notes"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
-              Catatan (opsional)
+              {t.history.editModalNotesLabel}
             </label>
             <input
               id="edit-tx-notes"
@@ -325,7 +333,7 @@ export function EditTransactionModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               maxLength={240}
-              placeholder="Tambahkan keterangan atau koreksi singkat"
+              placeholder={t.history.editModalNotesPlaceholder}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500"
             />
           </div>
@@ -339,35 +347,37 @@ export function EditTransactionModal({
           <div className="flex flex-col-reverse gap-2.5 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <button
               type="button"
-              disabled={isSubmitting}
+              disabled={busy}
               onClick={() => void handleDeleteClick()}
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-950/40 whitespace-nowrap"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Hapus Transaksi</span>
+              <span>{isDeleting ? t.history.editModalDeleting : t.history.editModalDeleteBtn}</span>
             </button>
 
             <div className="flex items-center justify-end gap-2.5">
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={busy}
                 onClick={onClose}
                 className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
               >
-                Batal
+                {t.common.cancel}
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={busy}
                 className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {isSubmitting
-                    ? 'Menyimpan...'
+                    ? t.common.saving
                     : isNeedsReview
-                      ? 'Simpan & Tandai Sesuai'
-                      : 'Simpan Perubahan'}
+                      ? language === 'en'
+                        ? 'Save & Approve'
+                        : 'Simpan & Tandai Sesuai'
+                      : t.history.editModalSaveBtn}
                 </span>
               </button>
             </div>

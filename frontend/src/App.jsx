@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Loader2, Wallet, X } from "lucide-react";
+import { AlertCircle, X } from "lucide-react";
 import { AuthScreen } from "./components/AuthScreen";
 import { SidebarNav } from "./components/SidebarNav";
 import { DashboardPage } from "./components/DashboardPage";
@@ -11,6 +11,10 @@ import {
   EditTransactionModal
 } from "./components/EditTransactionModal";
 import { ConfirmClearModal } from "./components/ConfirmClearModal";
+import { LoadingScreen } from "./components/LoadingScreen";
+import { LanguageSelectorModal } from "./components/LanguageSelectorModal";
+import { InteractiveTourOverlay } from "./components/InteractiveTourOverlay";
+import { LanguageProvider, useLanguage } from "./i18n/LanguageContext";
 import { isDemoJudgeEmail, supabase } from "./lib/supabaseClient";
 import { askSpendlyAnalytics, refreshWeeklySummaryAi } from "./services/spendlyApi";
 import {
@@ -18,10 +22,15 @@ import {
   deleteUserTransaction,
   fetchUserTransactions,
   insertUserTransactions,
-  seedSampleTransactionsForUser,
   updateUserTransaction,
   verifyUserTransaction
 } from "./services/transactionsService";
+import {
+  hasSeenTutorial,
+  loadAppPreferences,
+  markTutorialSeen,
+  saveAppPreferences
+} from "./utils/appPreferences";
 import {
   buildDetailedFinancialObservations,
   buildLocalSummaryInsight,
@@ -38,8 +47,8 @@ import {
   normalizeExtractedTransactions,
   resolveUserDisplayName
 } from "./utils/expenseLogic";
-import { INITIAL_AI_INSIGHT } from "./utils/sampleData";
 import { sortTransactionsNewestFirst } from "./utils/supabaseMapper";
+import { createTourDummyTransactions, getTourHighlightSummary } from "./utils/tourData";
 const STORAGE_KEY_THEME = "spendly_theme_v1";
 const ROUTE_TO_PATH = {
   beranda: "/",
@@ -72,21 +81,25 @@ function loadInitialTheme() {
   }
   return "light";
 }
-function App() {
+function AppContent() {
+  const { language, hasSelectedLanguage, selectInitialLanguage, t } = useLanguage();
   const [activePage, setActivePage] = useState(
     () => resolveRouteFromPathname(window.location.pathname)
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [theme, setTheme] = useState(() => loadInitialTheme());
+  const [preferences, setPreferences] = useState(() => loadAppPreferences());
+  const [bootMinElapsed, setBootMinElapsed] = useState(false);
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authSyncPending, setAuthSyncPending] = useState(false);
+  const [hasLoadedInitialUserData, setHasLoadedInitialUserData] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [transactions, setTransactions] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
-  const [isSeedingSample, setIsSeedingSample] = useState(false);
   const [isClearingData, setIsClearingData] = useState(false);
   const [dbError, setDbError] = useState(null);
-  const [aiInsight, setAiInsight] = useState(() => buildLocalSummaryInsight([]));
+  const [customAiInsight, setCustomAiInsight] = useState(null);
   const [latestExtractedIds, setLatestExtractedIds] = useState([]);
   const [latestSummary, setLatestSummary] = useState(null);
   const [weeklyAiSummary, setWeeklyAiSummary] = useState(null);
@@ -95,11 +108,27 @@ function App() {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [editingTransactionId, setEditingTransactionId] = useState(null);
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
+  const [isTutorialActive, setIsTutorialActive] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
   const activeUserIdRef = useRef(null);
-  const autoSeededUserIdRef = useRef(null);
+  const checkedTutorialUserIdRef = useRef(null);
+  const dbLoadErrorRef = useRef(t.common.dbLoadError);
+  dbLoadErrorRef.current = t.common.dbLoadError;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setBootMinElapsed(true), 450);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const navigateTo = useCallback((page) => {
+    setActivePage(page);
+    const targetPath = ROUTE_TO_PATH[page];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ page }, "", targetPath);
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
   const resetUserScopedState = useCallback(() => {
     setTransactions([]);
-    setAiInsight(buildLocalSummaryInsight([]));
+    setCustomAiInsight(null);
     setLatestExtractedIds([]);
     setLatestSummary(null);
     setWeeklyAiSummary(null);
@@ -108,43 +137,45 @@ function App() {
     setFilters(DEFAULT_FILTERS);
     setEditingTransactionId(null);
     setIsClearModalOpen(false);
+    setIsTutorialActive(false);
+    setTourStepIndex(0);
     setDbError(null);
   }, []);
-  const loadTransactionsForUser = useCallback(
-    async (userId, email) => {
-      setIsLoadingData(true);
-      setDbError(null);
-      try {
-        let rows = await fetchUserTransactions(userId);
-        if (activeUserIdRef.current !== userId) return;
-        if (rows.length === 0 && isDemoJudgeEmail(email) && autoSeededUserIdRef.current !== userId) {
-          autoSeededUserIdRef.current = userId;
-          setIsSeedingSample(true);
-          try {
-            rows = await seedSampleTransactionsForUser(userId);
-            if (activeUserIdRef.current !== userId) return;
-            setTransactions(rows);
-            setAiInsight(INITIAL_AI_INSIGHT);
-            return;
-          } finally {
-            setIsSeedingSample(false);
+  const loadTransactionsForUser = useCallback(async (userId) => {
+    const startedAt = Date.now();
+    setIsLoadingData(true);
+    setDbError(null);
+    try {
+      const rows = await fetchUserTransactions(userId);
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 350) {
+        await new Promise((resolve) => window.setTimeout(resolve, 350 - elapsed));
+      }
+      if (activeUserIdRef.current !== userId) return;
+      setTransactions(rows);
+      setCustomAiInsight(null);
+      if (checkedTutorialUserIdRef.current !== userId) {
+        checkedTutorialUserIdRef.current = userId;
+        if (rows.length === 0 && !hasSeenTutorial(userId)) {
+          setActivePage("beranda");
+          if (window.location.pathname !== "/") {
+            window.history.replaceState({ page: "beranda" }, "", "/");
           }
-        }
-        setTransactions(rows);
-        setAiInsight(rows.length > 0 ? buildLocalSummaryInsight(rows) : buildLocalSummaryInsight([]));
-      } catch (err) {
-        if (activeUserIdRef.current !== userId) return;
-        setDbError(
-          err instanceof Error ? err.message : "Gagal memuat transaksi dari database. Silakan muat ulang halaman."
-        );
-      } finally {
-        if (activeUserIdRef.current === userId) {
-          setIsLoadingData(false);
+          setTourStepIndex(0);
+          setIsTutorialActive(true);
         }
       }
-    },
-    []
-  );
+    } catch (err) {
+      if (activeUserIdRef.current !== userId) return;
+      setDbError(err instanceof Error ? err.message : dbLoadErrorRef.current);
+    } finally {
+      if (activeUserIdRef.current === userId) {
+        setIsLoadingData(false);
+        setHasLoadedInitialUserData(true);
+        setAuthSyncPending(false);
+      }
+    }
+  }, []);
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "dark") {
@@ -165,6 +196,10 @@ function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
   useEffect(() => {
+    setWeeklyAiSummary(null);
+    setWeeklyAiError(null);
+  }, [language]);
+  useEffect(() => {
     let isMounted = true;
     async function initAuth() {
       try {
@@ -176,13 +211,17 @@ function App() {
         setSession(initialSession);
         setAuthReady(true);
         if (initialUserId) {
-          void loadTransactionsForUser(initialUserId, initialSession?.user?.email);
+          setHasLoadedInitialUserData(false);
+          void loadTransactionsForUser(initialUserId);
+        } else {
+          setHasLoadedInitialUserData(true);
         }
       } catch {
         if (!isMounted) return;
         activeUserIdRef.current = null;
         setSession(null);
         setAuthReady(true);
+        setHasLoadedInitialUserData(true);
       }
     }
     void initAuth();
@@ -194,12 +233,15 @@ function App() {
       setAuthReady(true);
       if (nextUserId !== prevUserId) {
         activeUserIdRef.current = nextUserId;
+        checkedTutorialUserIdRef.current = null;
         resetUserScopedState();
         if (!nextUserId) {
-          autoSeededUserIdRef.current = null;
           setIsLoadingData(false);
+          setHasLoadedInitialUserData(true);
+          setAuthSyncPending(false);
         } else {
-          void loadTransactionsForUser(nextUserId, nextSession?.user?.email);
+          setHasLoadedInitialUserData(false);
+          void loadTransactionsForUser(nextUserId);
         }
       }
     });
@@ -208,35 +250,46 @@ function App() {
       listener.subscription.unsubscribe();
     };
   }, [loadTransactionsForUser, resetUserScopedState]);
-  function navigateTo(page) {
-    setActivePage(page);
-    const targetPath = ROUTE_TO_PATH[page];
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({ page }, "", targetPath);
+  const activeTransactions = useMemo(
+    () => isTutorialActive ? createTourDummyTransactions(language) : transactions,
+    [isTutorialActive, language, transactions]
+  );
+  const displayAiInsight = useMemo(() => {
+    if (isTutorialActive) {
+      return getTourHighlightSummary(language);
     }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-  const metrics = useMemo(() => computeKpiMetrics(transactions), [transactions]);
-  const weeklySummary = useMemo(() => computeWeeklySummary(transactions), [transactions]);
+    return customAiInsight ?? buildLocalSummaryInsight(transactions, language);
+  }, [isTutorialActive, language, customAiInsight, transactions]);
+  const metrics = useMemo(() => computeKpiMetrics(activeTransactions), [activeTransactions]);
+  const weeklySummary = useMemo(
+    () => computeWeeklySummary(activeTransactions, getTodayIsoDate(), language),
+    [activeTransactions, language]
+  );
   const categoryBreakdown = useMemo(
-    () => computeCategoryBreakdown(transactions),
-    [transactions]
+    () => computeCategoryBreakdown(activeTransactions),
+    [activeTransactions]
   );
   const fundingSourceBreakdown = useMemo(
-    () => computeFundingSourceBreakdown(transactions),
-    [transactions]
+    () => computeFundingSourceBreakdown(activeTransactions),
+    [activeTransactions]
   );
-  const dailySpending = useMemo(() => computeDailySpending(transactions), [transactions]);
-  const sourceBreakdown = useMemo(() => computeSourceBreakdown(transactions), [transactions]);
+  const dailySpending = useMemo(
+    () => computeDailySpending(activeTransactions, language),
+    [activeTransactions, language]
+  );
+  const sourceBreakdown = useMemo(
+    () => computeSourceBreakdown(activeTransactions),
+    [activeTransactions]
+  );
   const observations = useMemo(
-    () => buildDetailedFinancialObservations(transactions),
-    [transactions]
+    () => buildDetailedFinancialObservations(activeTransactions, language),
+    [activeTransactions, language]
   );
   const filteredTransactions = useMemo(
-    () => filterTransactions(transactions, filters),
-    [transactions, filters]
+    () => filterTransactions(activeTransactions, filters),
+    [activeTransactions, filters]
   );
-  const recentTransactions = useMemo(() => transactions.slice(0, 5), [transactions]);
+  const recentTransactions = useMemo(() => activeTransactions.slice(0, 5), [activeTransactions]);
   const editingTransaction = useMemo(
     () => transactions.find((tx) => tx.id === editingTransactionId) ?? null,
     [transactions, editingTransactionId]
@@ -247,14 +300,16 @@ function App() {
     return latestExtractedIds.map((id) => byId.get(id)).filter((tx) => Boolean(tx));
   }, [transactions, latestExtractedIds]);
   async function handleAnalysisSuccess(result) {
+    if (isTutorialActive) return [];
     const userId = session?.user?.id;
     if (!userId) {
-      throw new Error("Sesi akun tidak ditemukan. Silakan masuk kembali.");
+      throw new Error(t.common.sessionExpired);
     }
     const normalized = normalizeExtractedTransactions(
       result.transactions,
       result.source,
-      getTodayIsoDate()
+      getTodayIsoDate(),
+      preferences.defaultFundingSource
     );
     if (normalized.length === 0) {
       return [];
@@ -269,7 +324,7 @@ function App() {
     setWeeklyAiError(null);
     if (result.summary_insight && result.summary_insight.trim()) {
       const cleaned = result.summary_insight.trim();
-      setAiInsight(cleaned);
+      setCustomAiInsight(cleaned);
       setLatestSummary(cleaned);
     } else {
       setLatestSummary(null);
@@ -277,6 +332,7 @@ function App() {
     return inserted;
   }
   async function handleDeleteTransaction(id) {
+    if (isTutorialActive) return;
     const userId = session?.user?.id;
     if (!userId) return;
     setDbError(null);
@@ -286,19 +342,20 @@ function App() {
       setTransactions((prev) => {
         const next = prev.filter((tx) => tx.id !== id);
         if (next.length === 0) {
-          setAiInsight(buildLocalSummaryInsight([]));
+          setCustomAiInsight(null);
         }
         return next;
       });
       setLatestExtractedIds((prev) => prev.filter((itemId) => itemId !== id));
       setWeeklyAiSummary(null);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Gagal menghapus transaksi dari database.";
+      const message = err instanceof Error ? err.message : t.common.dbDeleteError;
       setDbError(message);
       throw new Error(message);
     }
   }
   async function handleVerifyTransaction(id) {
+    if (isTutorialActive) return;
     const userId = session?.user?.id;
     if (!userId) return;
     const target = transactions.find((tx) => tx.id === id);
@@ -315,15 +372,14 @@ function App() {
         return next;
       });
     } catch (err) {
-      setDbError(
-        err instanceof Error ? err.message : "Gagal memverifikasi transaksi di database."
-      );
+      setDbError(err instanceof Error ? err.message : t.common.dbVerifyError);
     }
   }
   async function handleSaveTransaction(id, updates) {
+    if (isTutorialActive) return;
     const userId = session?.user?.id;
     if (!userId) {
-      throw new Error("Sesi akun tidak ditemukan. Silakan masuk kembali.");
+      throw new Error(t.common.sessionExpired);
     }
     const currentTx = transactions.find((tx) => tx.id === id);
     if (!currentTx) return;
@@ -343,13 +399,13 @@ function App() {
       setWeeklyAiSummary(null);
       setEditingTransactionId(null);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Gagal memperbarui transaksi di database.";
+      const message = err instanceof Error ? err.message : t.common.dbUpdateError;
       setDbError(message);
       throw new Error(message);
     }
   }
   async function handleRefreshWeeklyAi() {
-    if (weeklyAiLoading) return;
+    if (weeklyAiLoading || isTutorialActive) return;
     setWeeklyAiLoading(true);
     setWeeklyAiError(null);
     try {
@@ -357,50 +413,46 @@ function App() {
       const summary = await refreshWeeklySummaryAi(
         last7Days.items,
         last7Days.startDateIso,
-        last7Days.endDateIso
+        last7Days.endDateIso,
+        language
       );
       setWeeklyAiSummary(summary);
     } catch (err) {
-      setWeeklyAiError(
-        err instanceof Error ? err.message : "Gagal memperbarui ringkasan AI mingguan. Silakan coba lagi."
-      );
+      setWeeklyAiError(err instanceof Error ? err.message : t.dashboard.weeklyErrorFallback);
     } finally {
       setWeeklyAiLoading(false);
     }
   }
-  async function handleAskAnalytics(question) {
-    return askSpendlyAnalytics(question, transactions);
+  async function handleAskAnalytics(question, history) {
+    return askSpendlyAnalytics(question, activeTransactions, language, history);
   }
   function handleInspectNeedsReview() {
+    if (isTutorialActive) return;
     const firstNeedsReview = transactions.find((tx) => tx.confidence === "Perlu Cek");
     if (firstNeedsReview) {
       setEditingTransactionId(firstNeedsReview.id);
     }
   }
-  async function handleLoadSampleData() {
-    const userId = session?.user?.id;
-    if (!userId || isSeedingSample) return;
-    setIsSeedingSample(true);
-    setDbError(null);
-    try {
-      const inserted = await seedSampleTransactionsForUser(userId);
-      if (activeUserIdRef.current !== userId) return;
-      setTransactions((prev) => sortTransactionsNewestFirst([...inserted, ...prev]));
-      setAiInsight(INITIAL_AI_INSIGHT);
-      setLatestExtractedIds([]);
-      setLatestSummary(null);
-      setWeeklyAiSummary(null);
-      setWeeklyAiError(null);
-      setFilters(DEFAULT_FILTERS);
-    } catch (err) {
-      setDbError(
-        err instanceof Error ? err.message : "Gagal memuat data contoh ke database."
-      );
-    } finally {
-      setIsSeedingSample(false);
-    }
+  function handleChangePreferences(nextPrefs) {
+    const saved = saveAppPreferences(nextPrefs);
+    setPreferences(saved);
   }
+  const handleFinishOrSkipTour = useCallback(() => {
+    if (session?.user?.id) {
+      markTutorialSeen(session.user.id);
+    }
+    setIsTutorialActive(false);
+    setTourStepIndex(0);
+    navigateTo("beranda");
+  }, [session?.user?.id, navigateTo]);
+  const handleReplayTour = useCallback(() => {
+    setFilters(DEFAULT_FILTERS);
+    setTourStepIndex(0);
+    setIsTutorialActive(true);
+    navigateTo("beranda");
+  }, [navigateTo]);
   async function handleConfirmClearAllData() {
+    if (isTutorialActive) return;
     const userId = session?.user?.id;
     if (!userId || isClearingData) return;
     setIsClearingData(true);
@@ -409,7 +461,7 @@ function App() {
       await clearAllUserTransactions(userId);
       if (activeUserIdRef.current !== userId) return;
       setTransactions([]);
-      setAiInsight(buildLocalSummaryInsight([]));
+      setCustomAiInsight(null);
       setLatestExtractedIds([]);
       setLatestSummary(null);
       setWeeklyAiSummary(null);
@@ -417,9 +469,7 @@ function App() {
       setFilters(DEFAULT_FILTERS);
       setIsClearModalOpen(false);
     } catch (err) {
-      setDbError(
-        err instanceof Error ? err.message : "Gagal mengosongkan transaksi dari database."
-      );
+      setDbError(err instanceof Error ? err.message : t.common.dbClearError);
     } finally {
       setIsClearingData(false);
     }
@@ -431,19 +481,19 @@ function App() {
     try {
       await supabase.auth.signOut();
       activeUserIdRef.current = null;
-      autoSeededUserIdRef.current = null;
+      checkedTutorialUserIdRef.current = null;
       resetUserScopedState();
       setSession(null);
+      setHasLoadedInitialUserData(true);
+      setAuthSyncPending(false);
     } catch (err) {
-      setDbError(
-        err instanceof Error ? err.message : "Gagal keluar dari akun. Silakan coba lagi."
-      );
+      setDbError(err instanceof Error ? err.message : t.common.logoutError);
     } finally {
       setIsLoggingOut(false);
     }
   }
   function handleExportCsv() {
-    if (transactions.length === 0) return;
+    if (isTutorialActive || transactions.length === 0) return;
     const csvContent = generateTransactionsCsv(transactions);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -458,27 +508,29 @@ function App() {
   const handleUserUpdated = useCallback((updatedUser) => {
     setSession((prev) => prev ? { ...prev, user: updatedUser } : prev);
   }, []);
-  if (!authReady) {
-    return <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-xs dark:bg-blue-600">
-            <Wallet className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="text-xl font-bold tracking-tight">Spendly</span>
-        </div>
-        <div className="mt-4 inline-flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-sky-400" aria-hidden="true" />
-          <span>Memeriksa sesi akun...</span>
-        </div>
-      </div>;
+  if (!authReady || !bootMinElapsed) {
+    return <LoadingScreen variant="boot" />;
   }
   if (!session) {
-    return <AuthScreen
+    if (authSyncPending) {
+      return <LoadingScreen variant="auth" />;
+    }
+    return <>
+        <AuthScreen
       theme={theme}
-      onToggleTheme={() => setTheme((t) => t === "light" ? "dark" : "light")}
-    />;
+      onToggleTheme={() => setTheme((prev) => prev === "light" ? "dark" : "light")}
+      onAuthSuccessStart={() => {
+        setHasLoadedInitialUserData(false);
+        setAuthSyncPending(true);
+      }}
+    />
+        {!hasSelectedLanguage && <LanguageSelectorModal onConfirm={selectInitialLanguage} />}
+      </>;
   }
-  const userEmail = session.user.email ?? "pengguna@spendly.app";
+  if (!hasLoadedInitialUserData) {
+    return <LoadingScreen variant="auth" />;
+  }
+  const userEmail = session.user.email ?? "user@spendly.app";
   const rawMetadataUsername = typeof session.user.user_metadata?.username === "string" ? session.user.user_metadata.username : typeof session.user.user_metadata?.full_name === "string" ? session.user.user_metadata.full_name : void 0;
   const userDisplayName = resolveUserDisplayName(rawMetadataUsername, session.user.email);
   const isDemoAccount = isDemoJudgeEmail(session.user.email);
@@ -488,8 +540,6 @@ function App() {
     onNavigate={navigateTo}
     collapsed={sidebarCollapsed}
     onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-    theme={theme}
-    onToggleTheme={() => setTheme((t) => t === "light" ? "dark" : "light")}
     needsReviewCount={metrics.needsReviewCount}
     userDisplayName={userDisplayName}
     userEmail={userEmail}
@@ -517,7 +567,7 @@ function App() {
               <button
     type="button"
     onClick={() => setDbError(null)}
-    aria-label="Tutup pesan kesalahan database"
+    aria-label={t.common.closeDbErrorAria}
     className="text-rose-600 hover:text-rose-900 dark:text-rose-400 dark:hover:text-rose-200"
   >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -528,24 +578,27 @@ function App() {
     userDisplayName={userDisplayName}
     metrics={metrics}
     weeklySummary={weeklySummary}
-    weeklyAiSummary={weeklyAiSummary}
+    weeklyAiSummary={isTutorialActive ? null : weeklyAiSummary}
     weeklyAiLoading={weeklyAiLoading}
     weeklyAiError={weeklyAiError}
     onRefreshWeeklyAi={() => void handleRefreshWeeklyAi()}
     categoryBreakdown={categoryBreakdown}
     sourceBreakdown={sourceBreakdown}
     recentTransactions={recentTransactions}
-    aiInsight={aiInsight}
-    isLoadingData={isLoadingData}
-    isSeedingSample={isSeedingSample}
-    onLoadSampleData={() => void handleLoadSampleData()}
+    aiInsight={displayAiInsight}
+    isLoadingData={isLoadingData && !isTutorialActive}
+    showWeeklySummary={preferences.showWeeklySummary}
+    forceShowWeeklySummary={isTutorialActive}
     onNavigate={navigateTo}
-    onEditTransaction={(tx) => setEditingTransactionId(tx.id)}
+    onEditTransaction={(tx) => {
+      if (!isTutorialActive) setEditingTransactionId(tx.id);
+    }}
     onInspectNeedsReview={handleInspectNeedsReview}
   />}
 
           {activePage === "catat" && <CapturePage
     key={session.user.id}
+    defaultFundingSource={preferences.defaultFundingSource}
     onAnalysisSuccess={handleAnalysisSuccess}
     latestExtracted={latestExtracted}
     latestSummary={latestSummary}
@@ -555,17 +608,18 @@ function App() {
 
           {activePage === "riwayat" && <HistoryPage
     transactions={filteredTransactions}
-    totalUnfilteredCount={transactions.length}
+    totalUnfilteredCount={activeTransactions.length}
     needsReviewCount={metrics.needsReviewCount}
-    isLoadingData={isLoadingData}
-    isSeedingSample={isSeedingSample}
+    isLoadingData={isLoadingData && !isTutorialActive}
+    confirmBeforeDelete={preferences.confirmBeforeDelete}
     filters={filters}
     onFiltersChange={setFilters}
     onDeleteTransaction={handleDeleteTransaction}
     onSaveTransaction={handleSaveTransaction}
     onVerifyTransaction={handleVerifyTransaction}
-    onLoadSampleData={() => void handleLoadSampleData()}
-    onRequestClearAllData={() => setIsClearModalOpen(true)}
+    onRequestClearAllData={() => {
+      if (!isTutorialActive) setIsClearModalOpen(true);
+    }}
     onExportCsv={handleExportCsv}
     onNavigate={navigateTo}
   />}
@@ -578,7 +632,7 @@ function App() {
     fundingSourceBreakdown={fundingSourceBreakdown}
     dailySpending={dailySpending}
     sourceBreakdown={sourceBreakdown}
-    aiInsight={aiInsight}
+    aiInsight={displayAiInsight}
     observations={observations}
     onAskAnalytics={handleAskAnalytics}
     onNavigate={navigateTo}
@@ -589,9 +643,12 @@ function App() {
     user={session.user}
     displayName={userDisplayName}
     isDemoAccount={isDemoAccount}
+    theme={theme}
+    onChangeTheme={setTheme}
+    preferences={preferences}
+    onChangePreferences={handleChangePreferences}
+    onOpenTutorial={handleReplayTour}
     onUserUpdated={handleUserUpdated}
-    onLogout={() => void handleLogout()}
-    isLoggingOut={isLoggingOut}
   />}
         </main>
       </div>
@@ -610,7 +667,24 @@ function App() {
     onCancel={() => setIsClearModalOpen(false)}
     onConfirm={() => void handleConfirmClearAllData()}
   />
+
+      <InteractiveTourOverlay
+    isActive={isTutorialActive}
+    stepIndex={tourStepIndex}
+    activePage={activePage}
+    onStepChange={setTourStepIndex}
+    onNavigate={navigateTo}
+    onSkip={handleFinishOrSkipTour}
+    onFinish={handleFinishOrSkipTour}
+  />
+
+      {!hasSelectedLanguage && <LanguageSelectorModal onConfirm={selectInitialLanguage} />}
     </div>;
+}
+function App() {
+  return <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>;
 }
 export {
   App as default

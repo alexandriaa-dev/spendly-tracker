@@ -131,9 +131,22 @@ export interface AnalyticsChatMessage {
   timestamp: string;
 }
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export type PageRoute = 'beranda' | 'catat' | 'riwayat' | 'analitik' | 'akun';
 
 export type ThemeMode = 'light' | 'dark';
+
+export type Language = 'id' | 'en';
+
+export interface AppPreferences {
+  defaultFundingSource: FundingSource;
+  confirmBeforeDelete: boolean;
+  showWeeklySummary: boolean;
+}
 
 export interface DailySpendingPoint {
   date: string;

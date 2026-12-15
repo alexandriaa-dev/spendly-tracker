@@ -7,10 +7,10 @@ import {
   Mic,
   Pencil,
   Receipt,
-  Sparkles,
   Type as TypeIcon,
   X
 } from "lucide-react";
+import { useLanguage } from "../i18n/LanguageContext";
 import {
   FUNDING_SOURCES,
   TRANSACTION_TYPES
@@ -24,29 +24,32 @@ import {
 import { FundingSourceBadge, TransactionTypeBadge } from "./FundingSourceBadge";
 import { MultimodalInputPanel } from "./MultimodalInputPanel";
 function ConfidenceStatus({ confidence }) {
+  const { tConfidence } = useLanguage();
   if (confidence === "Perlu Cek") {
     return <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Perlu Cek</span>
+        <span>{tConfidence(confidence)}</span>
       </span>;
   }
   if (confidence === "Sedang") {
     return <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
-        Sedang
+        {tConfidence(confidence)}
       </span>;
   }
   return <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>Tinggi</span>
+      <span>{tConfidence(confidence)}</span>
     </span>;
 }
 function CapturePage({
+  defaultFundingSource,
   onAnalysisSuccess,
   latestExtracted,
   latestSummary,
   onSaveTransaction,
   onNavigate
 }) {
+  const { language, t, tCategory, tFunding, tType } = useLanguage();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [draftType, setDraftType] = useState("Pengeluaran");
@@ -87,15 +90,15 @@ function CapturePage({
     const cleanedItem = draftItem.trim();
     const numericAmount = Number(draftAmount.replace(/[^\d]/g, ""));
     if (!cleanedItem) {
-      setDraftError("Nama item tidak boleh kosong.");
+      setDraftError(t.capture.itemRequiredError);
       return;
     }
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      setDraftError("Nominal harus lebih dari Rp 0.");
+      setDraftError(t.capture.amountPositiveError);
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(draftDate)) {
-      setDraftError("Tanggal tidak valid.");
+      setDraftError(t.capture.dateInvalidError);
       return;
     }
     setIsSavingEdit(true);
@@ -113,9 +116,7 @@ function CapturePage({
       });
       setEditingId(null);
     } catch (err) {
-      setDraftError(
-        err instanceof Error ? err.message : "Gagal menyimpan perubahan transaksi."
-      );
+      setDraftError(err instanceof Error ? err.message : t.capture.saveRowError);
     } finally {
       setIsSavingEdit(false);
     }
@@ -127,15 +128,12 @@ function CapturePage({
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-semibold text-blue-600 dark:text-sky-400">
-            Input Multimodal Gemini
+            {t.capture.eyebrow}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-[28px] [text-wrap:balance] dark:text-white">
-            Catat Transaksi dengan AI
+            {t.capture.title}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Rekam suara santai, unggah foto struk atau screenshot QRIS/e-wallet/m-banking, atau
-            ketik catatan singkat untuk pemasukan dan pengeluaran sekaligus.
-          </p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{t.capture.subtitle}</p>
         </div>
 
         <button
@@ -143,7 +141,7 @@ function CapturePage({
     onClick={() => onNavigate("riwayat")}
     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
   >
-          <span>Lihat Semua Riwayat</span>
+          <span>{t.capture.viewAllHistory}</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
@@ -154,6 +152,7 @@ function CapturePage({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <MultimodalInputPanel
+    defaultFundingSource={defaultFundingSource}
     onAnalysisSuccess={async (result) => {
       setEditingId(null);
       await onAnalysisSuccess(result);
@@ -168,7 +167,7 @@ function CapturePage({
         <section
     aria-labelledby="extraction-result-heading"
     data-testid="live-extraction-panel"
-    className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-sm sm:p-6 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900/90"
+    className="rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm backdrop-blur-sm sm:p-6 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900/90"
   >
           <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 pb-4 dark:border-slate-800">
             <div>
@@ -176,10 +175,10 @@ function CapturePage({
     id="extraction-result-heading"
     className="text-base font-semibold text-slate-900 dark:text-white"
   >
-                Hasil Ekstraksi AI
+                {t.capture.resultsTitle}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {isAnalyzing ? "Gemini sedang membaca dan menyusun transaksi..." : latestExtracted.length > 0 ? `${latestExtracted.length} item diekstrak & tersimpan \u2014 bisa diedit langsung` : "Hasil pemisahan item, tipe, dan sumber dana muncul di sini"}
+                {isAnalyzing ? t.capture.textSubmitting : latestExtracted.length > 0 ? `${latestExtracted.length} ${t.capture.resultsCountSuffix}` : t.capture.resultsEmptySub}
               </p>
             </div>
 
@@ -212,11 +211,11 @@ function CapturePage({
     role="alert"
     className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
   >
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                  <p className="leading-relaxed">
-                    Ada item bertanda <strong>Perlu Cek</strong>. Klik <strong>Periksa</strong> pada
-                    kartu untuk mengedit langsung; status akan otomatis menjadi Tinggi saat disimpan.
-                  </p>
+                  <AlertTriangle
+    className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+    aria-hidden="true"
+  />
+                  <p className="leading-relaxed">{t.history.editModalNeedsReviewFallback}</p>
                 </div>}
 
               <div className="space-y-3">
@@ -226,7 +225,7 @@ function CapturePage({
     return <article
       key={tx.id}
       data-testid="extracted-result-card"
-      className={`rounded-xl border p-4 transition-colors ${isEditingThis ? "border-blue-400 bg-white shadow-xs dark:border-sky-500 dark:bg-slate-900" : tx.confidence === "Perlu Cek" ? "border-rose-200 bg-rose-50/40 dark:border-rose-900/60 dark:bg-rose-950/20" : "border-slate-200/80 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/50"}`}
+      className={`rounded-xl border p-4 transition-colors ${isEditingThis ? "border-blue-400 bg-white shadow-sm dark:border-sky-500 dark:bg-slate-900" : tx.confidence === "Perlu Cek" ? "border-rose-200 bg-rose-50/40 dark:border-rose-900/60 dark:bg-rose-950/20" : "border-slate-200/80 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/50"}`}
     >
                       {isEditingThis ? <form
       onSubmit={(e) => submitInlineEdit(e, tx)}
@@ -234,19 +233,19 @@ function CapturePage({
       className="space-y-3"
     >
                           <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                            {TRANSACTION_TYPES.map((t) => <button
-      key={t}
+                            {TRANSACTION_TYPES.map((typeOption) => <button
+      key={typeOption}
       type="button"
-      onClick={() => handleDraftTypeChange(t)}
-      className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors ${draftType === t ? t === "Pemasukan" ? "bg-emerald-600 text-white" : "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-white" : "text-slate-600 dark:text-slate-400"}`}
+      onClick={() => handleDraftTypeChange(typeOption)}
+      className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors ${draftType === typeOption ? typeOption === "Pemasukan" ? "bg-emerald-600 text-white" : "bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white" : "text-slate-600 dark:text-slate-400"}`}
     >
-                                {t}
+                                {tType(typeOption)}
                               </button>)}
                           </div>
 
                           <div>
                             <label className="sr-only" htmlFor={`cap-item-${tx.id}`}>
-                              Nama item
+                              {t.history.editItemAria}
                             </label>
                             <input
       id={`cap-item-${tx.id}`}
@@ -263,7 +262,7 @@ function CapturePage({
                           <div className="grid grid-cols-2 gap-2">
                             <div>
                               <label className="sr-only" htmlFor={`cap-amount-${tx.id}`}>
-                                Nominal Rupiah
+                                {t.history.editAmountAria}
                               </label>
                               <input
       id={`cap-amount-${tx.id}`}
@@ -280,7 +279,7 @@ function CapturePage({
                             </div>
                             <div>
                               <label className="sr-only" htmlFor={`cap-date-${tx.id}`}>
-                                Tanggal
+                                {t.history.editDateAria}
                               </label>
                               <input
       id={`cap-date-${tx.id}`}
@@ -294,29 +293,32 @@ function CapturePage({
 
                           <div className="grid grid-cols-2 gap-2">
                             <select
-      aria-label="Kategori"
+      aria-label={t.history.editCategoryAria}
       value={draftCategory}
       onChange={(e) => setDraftCategory(e.target.value)}
       className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
     >
                               {draftCategories.map((cat) => <option key={cat} value={cat}>
-                                  {cat}
+                                  {tCategory(cat)}
                                 </option>)}
                             </select>
 
                             <select
-      aria-label="Sumber Dana"
+      aria-label={t.history.editFundingAria}
       value={draftFunding}
       onChange={(e) => setDraftFunding(e.target.value)}
       className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
     >
                               {FUNDING_SOURCES.map((fs) => <option key={fs} value={fs}>
-                                  {fs}
+                                  {tFunding(fs)}
                                 </option>)}
                             </select>
                           </div>
 
-                          {draftError && <p role="alert" className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          {draftError && <p
+      role="alert"
+      className="text-[11px] font-medium text-rose-600 dark:text-rose-400"
+    >
                               {draftError}
                             </p>}
 
@@ -327,7 +329,7 @@ function CapturePage({
       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
     >
                               <X className="h-3 w-3" aria-hidden="true" />
-                              <span>Batal</span>
+                              <span>{t.common.cancel}</span>
                             </button>
                             <button
       type="submit"
@@ -335,7 +337,7 @@ function CapturePage({
       className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
     >
                               <Check className="h-3 w-3" aria-hidden="true" />
-                              <span>{isSavingEdit ? "Menyimpan..." : "Simpan"}</span>
+                              <span>{isSavingEdit ? t.common.saving : t.common.save}</span>
                             </button>
                           </div>
                         </form> : <>
@@ -348,11 +350,13 @@ function CapturePage({
                                 <TransactionTypeBadge type={tx.type} />
                               </div>
                               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                <span>{tx.category}</span>
+                                <span>{tCategory(tx.category)}</span>
                                 <span aria-hidden="true">·</span>
                                 <FundingSourceBadge source={tx.funding_source} />
                                 <span aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums">{formatDateId(tx.date)}</span>
+                                <span className="font-mono tabular-nums">
+                                  {formatDateId(tx.date, language)}
+                                </span>
                               </div>
                             </div>
                             <span
@@ -374,7 +378,9 @@ function CapturePage({
       className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline dark:text-sky-400"
     >
                               <Pencil className="h-3 w-3" aria-hidden="true" />
-                              <span>{tx.confidence === "Perlu Cek" ? "Periksa" : "Edit"}</span>
+                              <span>
+                                {tx.confidence === "Perlu Cek" ? t.common.review : t.common.edit}
+                              </span>
                             </button>
                           </div>
                         </>}
@@ -382,12 +388,16 @@ function CapturePage({
   })}
               </div>
 
-              {latestSummary && <div className="rounded-xl bg-slate-900 p-4 text-xs leading-relaxed text-slate-200 dark:bg-blue-950/70">
-                  <div className="flex items-center gap-1.5 font-semibold text-sky-300">
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Ringkasan AI</span>
-                  </div>
-                  <p className="mt-1.5">{latestSummary}</p>
+              {latestSummary && <div
+    role="status"
+    data-testid="capture-inline-summary"
+    className="flex items-start gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700 dark:border-sky-900/60 dark:bg-blue-950/35 dark:text-slate-200"
+  >
+                  <CheckCircle2
+    className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+    aria-hidden="true"
+  />
+                  <p>{latestSummary}</p>
                 </div>}
 
               <button
@@ -395,46 +405,56 @@ function CapturePage({
     onClick={() => onNavigate("riwayat")}
     className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
   >
-                <span>Kelola di Riwayat Transaksi</span>
+                <span>{t.capture.manageInHistory}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div> : <div className="mt-5 space-y-4">
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Spendly memahami istilah harga sehari-hari Indonesia, membedakan pemasukan vs
-                pengeluaran, dan mendeteksi sumber dana secara otomatis:
+                {t.capture.emptyDesc}
               </p>
 
               <div className="space-y-3 text-xs">
                 <div className="flex items-start gap-3">
-                  <Mic className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400" aria-hidden="true" />
-                  <div>
-                    <p className="font-semibold text-slate-900 dark:text-white">Rekam Suara</p>
-                    <p className="mt-0.5 text-slate-500 dark:text-slate-400">
-                      Sebutkan pemasukan dan pengeluaran sekaligus, seperti &ldquo;dapat kiriman
-                      500rb, beli ayam geprek 18rb pakai QRIS, parkir 2rb&rdquo;.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <Receipt className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+                  <Mic
+    className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+    aria-hidden="true"
+  />
                   <div>
                     <p className="font-semibold text-slate-900 dark:text-white">
-                      Struk Kertas &amp; Bukti Bayar Digital
+                      {t.capture.tabAudio}
                     </p>
                     <p className="mt-0.5 text-slate-500 dark:text-slate-400">
-                      Unggah foto struk kasir atau screenshot QRIS, GoPay, OVO, DANA, ShopeePay,
-                      SeaBank, maupun m-Banking untuk ekstraksi otomatis beserta biaya admin.
+                      {t.capture.audioIntro}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <TypeIcon className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+                  <Receipt
+    className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+    aria-hidden="true"
+  />
                   <div>
-                    <p className="font-semibold text-slate-900 dark:text-white">Slang Rupiah</p>
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {t.capture.tabReceipt}
+                    </p>
+                    <p className="mt-0.5 text-slate-500 dark:text-slate-400">
+                      {t.capture.receiptIntro}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <TypeIcon
+    className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+    aria-hidden="true"
+  />
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {t.capture.tabText}
+                    </p>
                     <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      rb / k · seceng (1rb) · goceng (5rb) · ceban (10rb) · jt
+                      rb / k · seceng (1k) · goceng (5k) · ceban (10k) · jt
                     </p>
                   </div>
                 </div>

@@ -50,51 +50,53 @@ function sortTransactionsNewestFirst(list) {
     return b.createdAt.localeCompare(a.createdAt);
   });
 }
-function mapSupabaseAuthError(rawError) {
+function mapSupabaseAuthError(rawError, language = "id") {
   const rawMessage = rawError && typeof rawError === "object" && "message" in rawError ? String(rawError.message) : typeof rawError === "string" ? rawError : "";
   const lower = rawMessage.toLowerCase();
+  const isEn = language === "en";
   if (lower.includes("invalid login credentials") || lower.includes("invalid_credentials")) {
-    return "Email atau kata sandi salah. Periksa kembali lalu coba masuk lagi.";
+    return isEn ? "Incorrect email or password. Please double-check and try again." : "Email atau kata sandi salah. Periksa kembali lalu coba masuk lagi.";
   }
   if (lower.includes("user already registered") || lower.includes("already been registered")) {
-    return "Email ini sudah terdaftar. Silakan pindah ke tab Masuk untuk login.";
+    return isEn ? "This email is already registered. Switch to the Sign In tab to log in." : "Email ini sudah terdaftar. Silakan pindah ke tab Masuk untuk login.";
   }
   if (lower.includes("email not confirmed")) {
-    return "Email belum dikonfirmasi. Periksa kotak masuk email Anda terlebih dahulu.";
+    return isEn ? "Email has not been confirmed yet. Please check your inbox first." : "Email belum dikonfirmasi. Periksa kotak masuk email Anda terlebih dahulu.";
   }
   if (lower.includes("password should be at least") || lower.includes("weak_password")) {
-    return "Kata sandi terlalu pendek. Gunakan minimal 6 karakter.";
+    return isEn ? "Password is too short. Please use at least 6 characters." : "Kata sandi terlalu pendek. Gunakan minimal 6 karakter.";
   }
   if (lower.includes("different from the old password") || lower.includes("same_password")) {
-    return "Kata sandi baru harus berbeda dari kata sandi sebelumnya.";
+    return isEn ? "Your new password must be different from your previous password." : "Kata sandi baru harus berbeda dari kata sandi sebelumnya.";
   }
   if (lower.includes("invalid email") || lower.includes("unable to validate email")) {
-    return "Format alamat email tidak valid. Pastikan penulisan email sudah benar.";
+    return isEn ? "Invalid email format. Please check your email address." : "Format alamat email tidak valid. Pastikan penulisan email sudah benar.";
   }
   if (lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("429")) {
-    return "Terlalu banyak percobaan dalam waktu singkat. Tunggu beberapa saat lalu coba kembali.";
+    return isEn ? "Too many attempts in a short time. Please wait a moment and try again." : "Terlalu banyak percobaan dalam waktu singkat. Tunggu beberapa saat lalu coba kembali.";
   }
   if (lower.includes("fetch") || lower.includes("network") || lower.includes("failed to fetch")) {
-    return "Koneksi ke server autentikasi terganggu. Periksa jaringan internet Anda dan coba lagi.";
+    return isEn ? "Connection to the authentication server failed. Check your internet connection and retry." : "Koneksi ke server autentikasi terganggu. Periksa jaringan internet Anda dan coba lagi.";
   }
-  return "Gagal memproses autentikasi akun. Silakan coba beberapa saat lagi.";
+  return isEn ? "Could not complete authentication. Please try again in a moment." : "Gagal memproses autentikasi akun. Silakan coba beberapa saat lagi.";
 }
-function mapSupabaseDbError(rawError) {
+function mapSupabaseDbError(rawError, language = "id") {
   const rawMessage = rawError && typeof rawError === "object" && "message" in rawError ? String(rawError.message) : typeof rawError === "string" ? rawError : "";
   const lower = rawMessage.toLowerCase();
+  const isEn = language === "en";
   if (lower.includes("permission denied for table")) {
-    return "Izin akses tabel transactions untuk role authenticated belum diaktifkan di Supabase (jalankan GRANT SELECT, INSERT, UPDATE, DELETE ON public.transactions TO authenticated).";
+    return isEn ? "Database access for the authenticated role is not enabled on public.transactions in Supabase." : "Izin akses tabel transactions untuk role authenticated belum diaktifkan di Supabase (jalankan GRANT SELECT, INSERT, UPDATE, DELETE ON public.transactions TO authenticated).";
   }
   if (lower.includes("row-level security") || lower.includes("permission denied") || lower.includes("42501")) {
-    return "Akses data ditolak oleh kebijakan keamanan akun. Silakan login ulang.";
+    return isEn ? "Data access was denied by account security policy. Please sign in again." : "Akses data ditolak oleh kebijakan keamanan akun. Silakan login ulang.";
   }
   if (lower.includes("jwt") || lower.includes("session") || lower.includes("expired")) {
-    return "Sesi login Anda telah berakhir. Silakan masuk kembali.";
+    return isEn ? "Your login session has expired. Please sign in again." : "Sesi login Anda telah berakhir. Silakan masuk kembali.";
   }
   if (lower.includes("fetch") || lower.includes("network") || lower.includes("failed to fetch")) {
-    return "Gagal terhubung ke database Supabase. Periksa koneksi internet Anda.";
+    return isEn ? "Could not connect to Supabase database. Please check your internet connection." : "Gagal terhubung ke database Supabase. Periksa koneksi internet Anda.";
   }
-  return "Terjadi kendala saat menyinkronkan data ke database. Silakan coba lagi.";
+  return isEn ? "A problem occurred while syncing data to the database. Please try again." : "Terjadi kendala saat menyinkronkan data ke database. Silakan coba lagi.";
 }
 function getUserInitials(nameOrEmail) {
   if (!nameOrEmail) return "SP";

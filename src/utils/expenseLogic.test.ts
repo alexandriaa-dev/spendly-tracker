@@ -366,4 +366,33 @@ test('realtime greeting period, timezone abbreviation, and clock state stay accu
   assert.equal(snapshot.period, 'malam');
 });
 
+test('normalizeExtractedTransactions respects user custom defaultFundingSource when unspecified', () => {
+  const normalized = normalizeExtractedTransactions(
+    [
+      {
+        type: 'Pengeluaran',
+        item: 'Es Teh Manis',
+        category: 'Makanan & Minuman',
+        amount_idr: 5000,
+        date: '2026-12-14',
+        confidence: 'Tinggi',
+      },
+      {
+        type: 'Pengeluaran',
+        item: 'Transfer Kos',
+        category: 'Tagihan & Utilitas',
+        funding_source: 'Transfer Bank',
+        amount_idr: 750000,
+        date: '2026-12-14',
+        confidence: 'Tinggi',
+      },
+    ],
+    'Teks',
+    '2026-12-14',
+    'QRIS / E-Wallet'
+  );
 
+  assert.equal(normalized[0].funding_source, 'QRIS / E-Wallet');
+  assert.equal(normalized[1].funding_source, 'Transfer Bank');
+  assert.equal(normalizeFundingSource('', 'Transfer Bank'), 'Transfer Bank');
+});

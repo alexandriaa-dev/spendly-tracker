@@ -16,6 +16,7 @@ import {
   type IncomeCategory,
   type InputSource,
   type KpiMetrics,
+  type Language,
   type RawExtractedTransaction,
   type SourceBreakdownItem,
   type TransactionCategory,
@@ -23,6 +24,7 @@ import {
   type TransactionType,
   type WeeklySummaryMetrics,
 } from '../types';
+import { translateCategory, translateFundingSource } from '../i18n/translations';
 
 export function getTodayIsoDate(now: Date = new Date()): string {
   const year = now.getFullYear();
@@ -58,41 +60,44 @@ export function formatSignedIdr(amount: number, type?: TransactionType): string 
   return formatIdr(0);
 }
 
-export function formatCompactIdr(amount: number): string {
+export function formatCompactIdr(amount: number, language: Language = 'id'): string {
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
   if (abs >= 1_000_000) {
-    const val = (abs / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
-    return `${sign}Rp ${val} jt`;
+    const raw = (abs / 1_000_000).toFixed(1).replace(/\.0$/, '');
+    if (language === 'en') {
+      return `${sign}Rp ${raw}M`;
+    }
+    return `${sign}Rp ${raw.replace('.', ',')} jt`;
   }
   if (abs >= 1_000) {
     const val = Math.round(abs / 1_000);
-    return `${sign}Rp ${val} rb`;
+    return language === 'en' ? `${sign}Rp ${val}k` : `${sign}Rp ${val} rb`;
   }
   return formatIdr(amount);
 }
 
-export function formatDateId(isoDate: string): string {
+export function formatDateId(isoDate: string, language: Language = 'id'): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
   if (!match) return isoDate;
   const [, year, monthStr, dayStr] = match;
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
-  ];
+  const months =
+    language === 'en'
+      ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+      : ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   const monthIdx = Number(monthStr) - 1;
   const monthName = months[monthIdx] ?? monthStr;
   return `${Number(dayStr)} ${monthName} ${year}`;
 }
 
-export function formatShortDateId(isoDate: string): string {
+export function formatShortDateId(isoDate: string, language: Language = 'id'): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
   if (!match) return isoDate;
   const [, , monthStr, dayStr] = match;
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
-  ];
+  const months =
+    language === 'en'
+      ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+      : ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   const monthName = months[Number(monthStr) - 1] ?? monthStr;
   return `${Number(dayStr)} ${monthName}`;
 }
@@ -122,11 +127,17 @@ export function normalizeTransactionType(raw?: string): TransactionType {
   return 'Pengeluaran';
 }
 
-export function normalizeFundingSource(raw?: string): FundingSource {
+export function normalizeFundingSource(
+  raw?: string,
+  fallback: FundingSource = 'Tunai'
+): FundingSource {
   if (raw && (FUNDING_SOURCES as readonly string[]).includes(raw)) {
     return raw as FundingSource;
   }
   const lower = (raw ?? '').trim().toLowerCase();
+  if (!lower) {
+    return fallback;
+  }
   if (
     lower.includes('qris') ||
     lower.includes('ewallet') ||
@@ -162,7 +173,10 @@ export function normalizeFundingSource(raw?: string): FundingSource {
   ) {
     return 'Kartu Debit/Kredit';
   }
-  return 'Tunai';
+  if (lower.includes('tunai') || lower.includes('cash')) {
+    return 'Tunai';
+  }
+  return fallback;
 }
 
 export function normalizeCategory(
@@ -291,7 +305,8 @@ export function migrateStoredTransactions(rawList: unknown[]): ExpenseTransactio
 export function normalizeExtractedTransactions(
   rawList: RawExtractedTransaction[],
   source: InputSource,
-  todayIso: string = getTodayIsoDate()
+  todayIso: string = getTodayIsoDate(),
+  defaultFundingSource: FundingSource = 'Tunai'
 ): ExpenseTransaction[] {
   const nowIso = new Date().toISOString();
   return rawList
@@ -310,7 +325,7 @@ export function normalizeExtractedTransactions(
         type,
         item: raw.item.trim(),
         category: normalizeCategory(raw.category ?? '', type),
-        funding_source: normalizeFundingSource(raw.funding_source),
+        funding_source: normalizeFundingSource(raw.funding_source, defaultFundingSource),
         amount_idr: amount,
         date: resolvedDate,
         confidence,
@@ -446,7 +461,8 @@ export function filterLast7DaysTransactions(
 
 export function computeWeeklySummary(
   transactions: ExpenseTransaction[],
-  todayIso: string = getTodayIsoDate()
+  todayIso: string = getTodayIsoDate(),
+  language: Language = 'id'
 ): WeeklySummaryMetrics {
   const { items, startDateIso, endDateIso } = filterLast7DaysTransactions(transactions, todayIso);
   const incomeIdr = items
@@ -466,7 +482,26 @@ export function computeWeeklySummary(
   let summaryText = '';
   if (items.length === 0) {
     summaryText =
-      'Belum ada transaksi dalam 7 hari terakhir. Mulai catat pemasukan atau pengeluaran lewat menu Catat AI untuk melihat arus kas mingguan.';
+      language === 'en'
+        ? 'No transactions recorded in the last 7 days. Add income or expenses from Record Transaction to see your weekly cashflow.'
+        : 'Belum ada transaksi dalam 7 hari terakhir. Mulai catat pemasukan atau pengeluaran lewat menu Catat Transaksi untuk melihat arus kas mingguan.';
+  } else if (language === 'en') {
+    const statusPhrase =
+      netCashflowIdr > 0
+        ? `your net cashflow is a surplus of ${formatIdr(netCashflowIdr)}`
+        : netCashflowIdr < 0
+          ? `expenses exceeded income by ${formatIdr(Math.abs(netCashflowIdr))}`
+          : 'your income and expenses are evenly balanced';
+
+    const catPhrase = topCat
+      ? ` Top spending category was ${translateCategory(topCat.category, 'en')} (${formatIdr(topCat.amountIdr)} · ${topCat.sharePercent}%).`
+      : '';
+
+    const fundingPhrase = topFunding
+      ? ` Most used funding source was ${translateFundingSource(topFunding.fundingSource, 'en')} (${topFunding.count} transactions).`
+      : '';
+
+    summaryText = `Over the last 7 days (${formatShortDateId(startDateIso, 'en')}–${formatShortDateId(endDateIso, 'en')}), ${statusPhrase}.${catPhrase}${fundingPhrase}`;
   } else {
     const statusPhrase =
       netCashflowIdr > 0
@@ -483,7 +518,7 @@ export function computeWeeklySummary(
       ? ` Sumber dana paling sering dipakai adalah ${topFunding.fundingSource} (${topFunding.count} transaksi).`
       : '';
 
-    summaryText = `Dalam 7 hari terakhir (${formatShortDateId(startDateIso)}–${formatShortDateId(endDateIso)}), ${statusPhrase}.${catPhrase}${fundingPhrase}`;
+    summaryText = `Dalam 7 hari terakhir (${formatShortDateId(startDateIso, 'id')}–${formatShortDateId(endDateIso, 'id')}), ${statusPhrase}.${catPhrase}${fundingPhrase}`;
   }
 
   return {
@@ -577,12 +612,35 @@ export function generateTransactionsCsv(transactions: ExpenseTransaction[]): str
   return '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 }
 
-export function buildLocalSummaryInsight(transactions: ExpenseTransaction[]): string {
+export function buildLocalSummaryInsight(
+  transactions: ExpenseTransaction[],
+  language: Language = 'id'
+): string {
   if (transactions.length === 0) {
-    return 'Belum ada transaksi tercatat. Mulai rekam suara, unggah struk/bukti QRIS, atau ketik catatan singkat untuk melihat ringkasan otomatis.';
+    return language === 'en'
+      ? 'No transactions recorded yet. Record a voice note, upload a receipt/QRIS screenshot, or type a quick note to see your automatic overview.'
+      : 'Belum ada transaksi tercatat. Mulai rekam suara, unggah struk/bukti QRIS, atau ketik catatan singkat untuk melihat ringkasan otomatis.';
   }
   const metrics = computeKpiMetrics(transactions);
   const top = metrics.topCategory;
+
+  if (language === 'en') {
+    const cashflowClause =
+      metrics.netCashflowIdr >= 0
+        ? `Net cashflow remains positive at +${formatIdr(metrics.netCashflowIdr)}.`
+        : `Expenses currently exceed income by ${formatIdr(Math.abs(metrics.netCashflowIdr))}.`;
+
+    if (!top.name) {
+      return `Logged ${metrics.transactionCount} transaction(s) totaling ${formatIdr(metrics.totalIncomeIdr)} in income. ${cashflowClause}`;
+    }
+
+    const reviewSentence =
+      metrics.needsReviewCount > 0
+        ? ` ${metrics.needsReviewCount} item(s) are flagged Needs Review for quick verification.`
+        : '';
+    return `Top spending is in ${translateCategory(top.name, 'en')} (${top.sharePercent}% of ${formatIdr(metrics.totalExpenseIdr)}). ${cashflowClause}${reviewSentence}`;
+  }
+
   const cashflowClause =
     metrics.netCashflowIdr >= 0
       ? `Arus kas bersih masih surplus ${formatIdr(metrics.netCashflowIdr)}.`
@@ -600,7 +658,8 @@ export function buildLocalSummaryInsight(transactions: ExpenseTransaction[]): st
 }
 
 export function computeDailySpending(
-  transactions: ExpenseTransaction[]
+  transactions: ExpenseTransaction[],
+  language: Language = 'id'
 ): DailySpendingPoint[] {
   const grouped = new Map<string, { amountIdr: number; incomeIdr: number; count: number }>();
 
@@ -619,7 +678,7 @@ export function computeDailySpending(
     .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
     .map(([date, stats]) => ({
       date,
-      label: formatShortDateId(date),
+      label: formatShortDateId(date, language),
       amountIdr: stats.amountIdr,
       incomeIdr: stats.incomeIdr,
       count: stats.count,
@@ -687,14 +746,15 @@ export function formatRealtimeClockId(now: Date = new Date(), timeZone?: string)
 
 export function getRealtimeGreetingState(
   now: Date = new Date(),
-  timeZone?: string
+  timeZone?: string,
+  language: Language = 'id'
 ): RealtimeGreetingState {
   const dateIso = getTodayIsoDate(now);
   const hour = now.getHours();
   const minute = now.getMinutes();
   return {
     dateIso,
-    dateLabel: formatDateId(dateIso),
+    dateLabel: formatDateId(dateIso, language),
     timeLabel: formatRealtimeClockId(now, timeZone),
     hour,
     minute,
@@ -727,13 +787,44 @@ export function resolveUserDisplayName(
 export function getDynamicIndonesianGreeting(
   displayName: string,
   hour: number = new Date().getHours(),
-  randomSeed: number = Math.random()
+  randomSeed: number = Math.random(),
+  language: Language = 'id'
 ): string {
-  const safeName = displayName.trim() || 'Pengguna';
+  const safeName = displayName.trim() || (language === 'en' ? 'there' : 'Pengguna');
   const period = getGreetingPeriod(hour);
   let templates: string[];
 
-  if (period === 'pagi') {
+  if (language === 'en') {
+    if (period === 'pagi') {
+      templates = [
+        `Good morning, ${safeName}`,
+        `Fresh start today, ${safeName}`,
+        `Bright morning ahead, ${safeName}`,
+        `Ready for the day, ${safeName}?`,
+      ];
+    } else if (period === 'siang') {
+      templates = [
+        `Good afternoon, ${safeName}`,
+        `Hope your day is going smoothly, ${safeName}`,
+        `Logged your lunch yet, ${safeName}?`,
+        `Great day to stay on track, ${safeName}`,
+      ];
+    } else if (period === 'sore') {
+      templates = [
+        `Good afternoon, ${safeName}`,
+        `Winding down the afternoon, ${safeName}`,
+        `Time for a quick afternoon recap, ${safeName}`,
+        `Enjoy your evening ahead, ${safeName}`,
+      ];
+    } else {
+      templates = [
+        `Good evening, ${safeName}`,
+        `Calm evening, ${safeName}`,
+        `Let's wrap up the day neatly, ${safeName}`,
+        `Time for tonight's quick recap, ${safeName}`,
+      ];
+    }
+  } else if (period === 'pagi') {
     templates = [
       `Selamat pagi, ${safeName}`,
       `Hari yang cerah, ${safeName}`,
@@ -771,30 +862,37 @@ export function getDynamicIndonesianGreeting(
 }
 
 export function buildDetailedFinancialObservations(
-  transactions: ExpenseTransaction[]
+  transactions: ExpenseTransaction[],
+  language: Language = 'id'
 ): string[] {
   if (transactions.length === 0) {
     return [
-      'Belum ada data transaksi untuk dianalisis. Tambahkan catatan pertama lewat menu Catat AI.',
+      language === 'en'
+        ? 'No transaction data to analyze yet. Add your first record from Record Transaction.'
+        : 'Belum ada data transaksi untuk dianalisis. Tambahkan catatan pertama lewat menu Catat Transaksi.',
     ];
   }
 
   const metrics = computeKpiMetrics(transactions);
   const fundingStats = computeFundingSourceBreakdown(transactions);
-  const daily = computeDailySpending(transactions);
+  const daily = computeDailySpending(transactions, language);
 
   const observations: string[] = [];
 
   if (metrics.topCategory.name) {
     observations.push(
-      `Pos belanja terbesar adalah ${metrics.topCategory.name} sebesar ${formatIdr(metrics.topCategory.amountIdr)} (${metrics.topCategory.sharePercent}% dari total pengeluaran).`
+      language === 'en'
+        ? `Largest spending category is ${translateCategory(metrics.topCategory.name, 'en')} at ${formatIdr(metrics.topCategory.amountIdr)} (${metrics.topCategory.sharePercent}% of total expenses).`
+        : `Pos belanja terbesar adalah ${metrics.topCategory.name} sebesar ${formatIdr(metrics.topCategory.amountIdr)} (${metrics.topCategory.sharePercent}% dari total pengeluaran).`
     );
   }
 
   const topFunding = fundingStats.find((f) => f.count > 0);
   if (topFunding) {
     observations.push(
-      `Sumber dana paling sering digunakan adalah ${topFunding.fundingSource} (${topFunding.count} transaksi · ${topFunding.sharePercent}%).`
+      language === 'en'
+        ? `Most frequently used funding source is ${translateFundingSource(topFunding.fundingSource, 'en')} (${topFunding.count} transactions · ${topFunding.sharePercent}%).`
+        : `Sumber dana paling sering digunakan adalah ${topFunding.fundingSource} (${topFunding.count} transaksi · ${topFunding.sharePercent}%).`
     );
   }
 
@@ -802,14 +900,18 @@ export function buildDetailedFinancialObservations(
   if (expenseDays.length > 0) {
     const peakDay = [...expenseDays].sort((a, b) => b.amountIdr - a.amountIdr)[0];
     observations.push(
-      `Pengeluaran harian tertinggi terjadi pada ${formatDateId(peakDay.date)} sebesar ${formatIdr(peakDay.amountIdr)}.`
+      language === 'en'
+        ? `Highest single-day spending occurred on ${formatDateId(peakDay.date, 'en')} at ${formatIdr(peakDay.amountIdr)}.`
+        : `Pengeluaran harian tertinggi terjadi pada ${formatDateId(peakDay.date, 'id')} sebesar ${formatIdr(peakDay.amountIdr)}.`
     );
   }
 
   if (metrics.totalIncomeIdr > 0) {
     const ratio = Math.round((metrics.totalExpenseIdr / metrics.totalIncomeIdr) * 100);
     observations.push(
-      `Rasio pengeluaran terhadap pemasukan saat ini berada di angka ${ratio}% (arus kas bersih ${formatSignedIdr(metrics.netCashflowIdr)}).`
+      language === 'en'
+        ? `Your expense-to-income ratio stands at ${ratio}% (net cashflow ${formatSignedIdr(metrics.netCashflowIdr)}).`
+        : `Rasio pengeluaran terhadap pemasukan saat ini berada di angka ${ratio}% (arus kas bersih ${formatSignedIdr(metrics.netCashflowIdr)}).`
     );
   }
 
