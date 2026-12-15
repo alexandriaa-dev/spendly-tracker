@@ -5,7 +5,7 @@ function getDefaultStorage() {
       return window.localStorage;
     }
   } catch {
-    return null;
+    return null;f
   }
   return null;
 }
@@ -146,7 +146,7 @@ const TRANSLATIONS = {
       feature2Desc: "Pantau arus kas bersih mingguan dan ajukan pertanyaan langsung atas riwayat transaksi maupun cara pakai aplikasi.",
       feature3Title: "Isolasi Data Ketat",
       feature3Desc: "Setiap akun dilindungi autentikasi dan Row Level Security sehingga catatan Anda hanya bisa diakses oleh Anda.",
-      footer: "Spendly \xB7 Pencatat Keuangan Harian & Sinkronisasi Cloud",
+      footer: "Copyright @ 2026 Alexandria. All rights reserved.",
       tabLogin: "Masuk",
       tabRegister: "Daftar Akun",
       tabListAria: "Pilih masuk atau daftar akun",
@@ -580,7 +580,7 @@ const TRANSLATIONS = {
       feature2Desc: "Monitor weekly net cashflow and ask questions directly about your transactions or how to use Spendly.",
       feature3Title: "Strict Data Isolation",
       feature3Desc: "Every account is protected by authentication and Row Level Security so only you can access your records.",
-      footer: "Spendly \xB7 Daily Personal Finance & Cloud Sync",
+      footer: "Copyright @ 2026 Alexandria. All rights reserved.",
       tabLogin: "Sign In",
       tabRegister: "Create Account",
       tabListAria: "Switch between sign in and create account",
