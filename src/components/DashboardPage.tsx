@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,12 +29,13 @@ import {
   formatDateId,
   formatIdr,
   formatSignedIdr,
-  getIndonesianGreeting,
-  getTodayIsoDate,
+  getDynamicIndonesianGreeting,
+  getRealtimeGreetingState,
 } from '../utils/expenseLogic';
 import { FundingSourceBadge, TransactionTypeBadge } from './FundingSourceBadge';
 
 interface DashboardPageProps {
+  userDisplayName: string;
   metrics: KpiMetrics;
   weeklySummary: WeeklySummaryMetrics;
   weeklyAiSummary: string | null;
@@ -87,6 +89,7 @@ function ConfidenceText({ confidence }: { confidence: ExpenseTransaction['confid
 }
 
 export function DashboardPage({
+  userDisplayName,
   metrics,
   weeklySummary,
   weeklyAiSummary,
@@ -104,8 +107,52 @@ export function DashboardPage({
   onEditTransaction,
   onInspectNeedsReview,
 }: DashboardPageProps) {
-  const greeting = getIndonesianGreeting();
-  const todayFormatted = formatDateId(getTodayIsoDate());
+  const [greetingClock, setGreetingClock] = useState(() => ({
+    clock: getRealtimeGreetingState(new Date()),
+    seed: Math.random(),
+  }));
+
+  useEffect(() => {
+    const syncClock = () => {
+      const next = getRealtimeGreetingState(new Date());
+      setGreetingClock((prev) => {
+        if (
+          prev.clock.dateIso === next.dateIso &&
+          prev.clock.hour === next.hour &&
+          prev.clock.minute === next.minute &&
+          prev.clock.timeLabel === next.timeLabel
+        ) {
+          return prev;
+        }
+        return {
+          clock: next,
+          seed: prev.clock.period !== next.period ? Math.random() : prev.seed,
+        };
+      });
+    };
+
+    syncClock();
+    const intervalId = window.setInterval(syncClock, 1000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        syncClock();
+      }
+    };
+
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const clockState = greetingClock.clock;
+  const dynamicGreeting = useMemo(
+    () => getDynamicIndonesianGreeting(userDisplayName, clockState.hour, greetingClock.seed),
+    [userDisplayName, clockState.hour, greetingClock.seed]
+  );
   const topSource = [...sourceBreakdown].sort((a, b) => b.count - a.count)[0];
   const isNetSurplus = metrics.netCashflowIdr >= 0;
   const isWeeklySurplus = weeklySummary.netCashflowIdr >= 0;
@@ -167,11 +214,17 @@ export function DashboardPage({
       {/* Executive Greeting Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold text-blue-600 dark:text-sky-400">
-            Ringkasan Harian · {todayFormatted}
+          <p
+            data-testid="dashboard-realtime-clock"
+            className="text-xs font-semibold tabular-nums text-blue-600 dark:text-sky-400"
+          >
+            Ringkasan Harian · {clockState.dateLabel} · {clockState.timeLabel}
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px] [text-wrap:balance] dark:text-white">
-            {greeting}, pantau arus kas Anda
+          <h1
+            data-testid="dashboard-greeting-heading"
+            className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px] [text-wrap:balance] dark:text-white"
+          >
+            {dynamicGreeting}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
             Catat pemasukan dan pengeluaran dari suara, struk kertas, maupun bukti bayar digital.

@@ -173,9 +173,13 @@ function normalizeConfidence(raw) {
 function normalizeIsoDate(raw, fallbackToday = getTodayIsoDate()) {
   if (!raw) return fallbackToday;
   const trimmed = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const parsed = /* @__PURE__ */ new Date(`${trimmed}T00:00:00`);
-    if (!Number.isNaN(parsed.getTime())) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const parsed = new Date(year, month - 1, day);
+    if (parsed.getFullYear() === year && parsed.getMonth() + 1 === month && parsed.getDate() === day) {
       return trimmed;
     }
   }
@@ -227,6 +231,7 @@ function normalizeExtractedTransactions(rawList, source, todayIso = getTodayIsoD
     const amount = Math.max(0, Math.round(Number(raw.amount_idr) || 0));
     const confidence = amount <= 0 ? "Perlu Cek" : normalizeConfidence(raw.confidence);
     const trimmedNotes = typeof raw.notes === "string" ? raw.notes.trim() : "";
+    const resolvedDate = raw.has_explicit_date === false ? todayIso : normalizeIsoDate(raw.date, todayIso);
     return {
       id: `tx_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`,
       type,
@@ -234,7 +239,7 @@ function normalizeExtractedTransactions(rawList, source, todayIso = getTodayIsoD
       category: normalizeCategory(raw.category ?? "", type),
       funding_source: normalizeFundingSource(raw.funding_source),
       amount_idr: amount,
-      date: normalizeIsoDate(raw.date, todayIso),
+      date: resolvedDate,
       confidence,
       source,
       notes: trimmedNotes || void 0,
@@ -472,11 +477,92 @@ function computeSourceBreakdown(transactions) {
     };
   });
 }
+function getGreetingPeriod(hour = (/* @__PURE__ */ new Date()).getHours()) {
+  if (hour >= 4 && hour < 11) return "pagi";
+  if (hour >= 11 && hour < 15) return "siang";
+  if (hour >= 15 && hour < 18) return "sore";
+  return "malam";
+}
+function getIndonesianTimeZoneAbbr(timeZone) {
+  const tz = timeZone ?? (typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : void 0);
+  if (!tz) return null;
+  if (tz === "Asia/Jakarta" || tz === "Asia/Pontianak") return "WIB";
+  if (tz === "Asia/Makassar") return "WITA";
+  if (tz === "Asia/Jayapura") return "WIT";
+  return null;
+}
+function formatRealtimeClockId(now = /* @__PURE__ */ new Date(), timeZone) {
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const tzAbbr = getIndonesianTimeZoneAbbr(timeZone);
+  return tzAbbr ? `${hh}:${mm} ${tzAbbr}` : `${hh}:${mm}`;
+}
+function getRealtimeGreetingState(now = /* @__PURE__ */ new Date(), timeZone) {
+  const dateIso = getTodayIsoDate(now);
+  const hour = now.getHours();
+  const minute = now.getMinutes();
+  return {
+    dateIso,
+    dateLabel: formatDateId(dateIso),
+    timeLabel: formatRealtimeClockId(now, timeZone),
+    hour,
+    minute,
+    period: getGreetingPeriod(hour)
+  };
+}
 function getIndonesianGreeting(hour = (/* @__PURE__ */ new Date()).getHours()) {
-  if (hour >= 4 && hour < 11) return "Selamat Pagi";
-  if (hour >= 11 && hour < 15) return "Selamat Siang";
-  if (hour >= 15 && hour < 18) return "Selamat Sore";
+  const period = getGreetingPeriod(hour);
+  if (period === "pagi") return "Selamat Pagi";
+  if (period === "siang") return "Selamat Siang";
+  if (period === "sore") return "Selamat Sore";
   return "Selamat Malam";
+}
+function resolveUserDisplayName(username, email) {
+  const cleanedUsername = (username ?? "").trim();
+  if (cleanedUsername) {
+    return cleanedUsername;
+  }
+  const local = (email ?? "").split("@")[0]?.trim() || "";
+  if (!local) return "Pengguna";
+  const firstSegment = local.split(/[._-]+/).filter(Boolean)[0] || local;
+  return firstSegment.charAt(0).toUpperCase() + firstSegment.slice(1);
+}
+function getDynamicIndonesianGreeting(displayName, hour = (/* @__PURE__ */ new Date()).getHours(), randomSeed = Math.random()) {
+  const safeName = displayName.trim() || "Pengguna";
+  const period = getGreetingPeriod(hour);
+  let templates;
+  if (period === "pagi") {
+    templates = [
+      `Selamat pagi, ${safeName}`,
+      `Hari yang cerah, ${safeName}`,
+      `Awali pagi dengan tenang, ${safeName}`,
+      `Semangat pagi, ${safeName}`
+    ];
+  } else if (period === "siang") {
+    templates = [
+      `Selamat siang, ${safeName}`,
+      `Hari yang cerah, ${safeName}`,
+      `Semangat siang, ${safeName}`,
+      `Sudah catat makan siang, ${safeName}?`
+    ];
+  } else if (period === "sore") {
+    templates = [
+      `Selamat sore, ${safeName}`,
+      `Sore yang santai, ${safeName}`,
+      `Waktunya rekap jajan sore, ${safeName}`,
+      `Nikmati sore hari, ${safeName}`
+    ];
+  } else {
+    templates = [
+      `Selamat malam, ${safeName}`,
+      `Malam yang tenang, ${safeName}`,
+      `Yuk tutup hari dengan rapi, ${safeName}`,
+      `Waktunya rekap malam ini, ${safeName}`
+    ];
+  }
+  const clampedSeed = Number.isFinite(randomSeed) ? Math.min(0.999999, Math.max(0, randomSeed)) : 0;
+  const idx = Math.floor(clampedSeed * templates.length);
+  return templates[idx] ?? templates[0];
 }
 function buildDetailedFinancialObservations(transactions) {
   if (transactions.length === 0) {
@@ -529,11 +615,16 @@ export {
   formatDateId,
   formatDuration,
   formatIdr,
+  formatRealtimeClockId,
   formatShortDateId,
   formatSignedIdr,
   generateTransactionsCsv,
   getCategoriesForType,
+  getDynamicIndonesianGreeting,
+  getGreetingPeriod,
   getIndonesianGreeting,
+  getIndonesianTimeZoneAbbr,
+  getRealtimeGreetingState,
   getTodayIsoDate,
   migrateStoredTransactions,
   normalizeCategory,
@@ -543,5 +634,6 @@ export {
   normalizeInputSource,
   normalizeIsoDate,
   normalizeTransactionType,
-  offsetIsoDate
+  offsetIsoDate,
+  resolveUserDisplayName
 };

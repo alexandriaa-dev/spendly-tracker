@@ -13,13 +13,20 @@ import {
   formatDateId,
   formatDuration,
   formatIdr,
+  formatRealtimeClockId,
   generateTransactionsCsv,
+  getDynamicIndonesianGreeting,
+  getGreetingPeriod,
   getIndonesianGreeting,
+  getIndonesianTimeZoneAbbr,
+  getRealtimeGreetingState,
   migrateStoredTransactions,
   normalizeCategory,
   normalizeConfidence,
   normalizeExtractedTransactions,
   normalizeFundingSource,
+  normalizeIsoDate,
+  resolveUserDisplayName,
 } from './expenseLogic';
 import type { ExpenseTransaction } from '../types';
 
@@ -272,3 +279,91 @@ test('computeDailySpending, computeSourceBreakdown, greeting, and observations w
   const observations = buildDetailedFinancialObservations(sampleList);
   assert.ok(observations.length >= 3);
 });
+
+test('normalizeIsoDate and has_explicit_date strictly default to today when no explicit date exists', () => {
+  assert.equal(normalizeIsoDate('2026-02-30', '2026-12-14'), '2026-12-14');
+  assert.equal(normalizeIsoDate('2026-13-01', '2026-12-14'), '2026-12-14');
+  assert.equal(normalizeIsoDate('2026-12-10', '2026-12-14'), '2026-12-10');
+
+  const extracted = normalizeExtractedTransactions(
+    [
+      {
+        type: 'Pengeluaran',
+        item: 'Bakso Urat',
+        category: 'Makanan & Minuman',
+        funding_source: 'Tunai',
+        amount_idr: 15000,
+        date: '2025-01-01',
+        has_explicit_date: false,
+        confidence: 'Tinggi',
+      },
+      {
+        type: 'Pengeluaran',
+        item: 'Isi Bensin Kemarin',
+        category: 'Transportasi',
+        funding_source: 'QRIS / E-Wallet',
+        amount_idr: 35000,
+        date: '2026-12-13',
+        has_explicit_date: true,
+        confidence: 'Tinggi',
+      },
+    ],
+    'Teks',
+    '2026-12-14'
+  );
+
+  assert.equal(extracted[0].date, '2026-12-14');
+  assert.equal(extracted[1].date, '2026-12-13');
+});
+
+test('resolveUserDisplayName and getDynamicIndonesianGreeting personalize and vary by time and seed', () => {
+  assert.equal(resolveUserDisplayName('Diva Pratama', 'diva@mail.com'), 'Diva Pratama');
+  assert.equal(resolveUserDisplayName('   ', 'budi.santoso@mail.id'), 'Budi');
+  assert.equal(resolveUserDisplayName(undefined, undefined), 'Pengguna');
+
+  const morningA = getDynamicIndonesianGreeting('Diva', 8, 0.05);
+  const morningB = getDynamicIndonesianGreeting('Diva', 8, 0.95);
+  const midday = getDynamicIndonesianGreeting('Diva', 12, 0.1);
+  const afternoon = getDynamicIndonesianGreeting('Diva', 16, 0.1);
+  const nightA = getDynamicIndonesianGreeting('Diva', 21, 0.05);
+  const nightB = getDynamicIndonesianGreeting('Diva', 21, 0.65);
+
+  assert.ok(morningA.includes('Diva'));
+  assert.ok(morningB.includes('Diva'));
+  assert.notEqual(morningA, morningB);
+  assert.ok(midday.includes('Diva'));
+  assert.ok(afternoon.includes('Diva'));
+  assert.ok(nightA.includes('Diva'));
+  assert.notEqual(nightA, nightB);
+});
+
+test('realtime greeting period, timezone abbreviation, and clock state stay accurate across boundaries', () => {
+  assert.equal(getGreetingPeriod(3), 'malam');
+  assert.equal(getGreetingPeriod(4), 'pagi');
+  assert.equal(getGreetingPeriod(10), 'pagi');
+  assert.equal(getGreetingPeriod(11), 'siang');
+  assert.equal(getGreetingPeriod(14), 'siang');
+  assert.equal(getGreetingPeriod(15), 'sore');
+  assert.equal(getGreetingPeriod(17), 'sore');
+  assert.equal(getGreetingPeriod(18), 'malam');
+  assert.equal(getGreetingPeriod(23), 'malam');
+
+  assert.equal(getIndonesianTimeZoneAbbr('Asia/Jakarta'), 'WIB');
+  assert.equal(getIndonesianTimeZoneAbbr('Asia/Makassar'), 'WITA');
+  assert.equal(getIndonesianTimeZoneAbbr('Asia/Jayapura'), 'WIT');
+  assert.equal(getIndonesianTimeZoneAbbr('UTC'), null);
+
+  const sampleEvening = new Date(2026, 11, 14, 18, 5, 0);
+  assert.equal(formatRealtimeClockId(sampleEvening, 'Asia/Jakarta'), '18:05 WIB');
+  assert.equal(formatRealtimeClockId(sampleEvening, 'UTC'), '18:05');
+
+  const snapshot = getRealtimeGreetingState(sampleEvening, 'Asia/Jakarta');
+  assert.equal(snapshot.dateIso, '2026-12-14');
+  assert.equal(snapshot.dateLabel, '14 Des 2026');
+  assert.equal(snapshot.timeLabel, '18:05 WIB');
+  assert.equal(snapshot.hour, 18);
+  assert.equal(snapshot.minute, 5);
+  assert.equal(snapshot.period, 'malam');
+});
+
+

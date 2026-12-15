@@ -6,6 +6,7 @@ import { DashboardPage } from "./components/DashboardPage";
 import { CapturePage } from "./components/CapturePage";
 import { HistoryPage } from "./components/HistoryPage";
 import { AnalyticsPage } from "./components/AnalyticsPage";
+import { AccountPage } from "./components/AccountPage";
 import {
   EditTransactionModal
 } from "./components/EditTransactionModal";
@@ -34,7 +35,8 @@ import {
   filterTransactions,
   generateTransactionsCsv,
   getTodayIsoDate,
-  normalizeExtractedTransactions
+  normalizeExtractedTransactions,
+  resolveUserDisplayName
 } from "./utils/expenseLogic";
 import { INITIAL_AI_INSIGHT } from "./utils/sampleData";
 import { sortTransactionsNewestFirst } from "./utils/supabaseMapper";
@@ -43,7 +45,8 @@ const ROUTE_TO_PATH = {
   beranda: "/",
   catat: "/catat",
   riwayat: "/riwayat",
-  analitik: "/analitik"
+  analitik: "/analitik",
+  akun: "/akun"
 };
 const DEFAULT_FILTERS = {
   search: "",
@@ -58,6 +61,7 @@ function resolveRouteFromPathname(pathname) {
   if (clean === "/catat") return "catat";
   if (clean === "/riwayat") return "riwayat";
   if (clean === "/analitik") return "analitik";
+  if (clean === "/akun") return "akun";
   return "beranda";
 }
 function loadInitialTheme() {
@@ -451,6 +455,9 @@ function App() {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   }
+  const handleUserUpdated = useCallback((updatedUser) => {
+    setSession((prev) => prev ? { ...prev, user: updatedUser } : prev);
+  }, []);
   if (!authReady) {
     return <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <div className="flex items-center gap-3">
@@ -472,6 +479,8 @@ function App() {
     />;
   }
   const userEmail = session.user.email ?? "pengguna@spendly.app";
+  const rawMetadataUsername = typeof session.user.user_metadata?.username === "string" ? session.user.user_metadata.username : typeof session.user.user_metadata?.full_name === "string" ? session.user.user_metadata.full_name : void 0;
+  const userDisplayName = resolveUserDisplayName(rawMetadataUsername, session.user.email);
   const isDemoAccount = isDemoJudgeEmail(session.user.email);
   return <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
       <SidebarNav
@@ -482,6 +491,7 @@ function App() {
     theme={theme}
     onToggleTheme={() => setTheme((t) => t === "light" ? "dark" : "light")}
     needsReviewCount={metrics.needsReviewCount}
+    userDisplayName={userDisplayName}
     userEmail={userEmail}
     isDemoAccount={isDemoAccount}
     onLogout={() => void handleLogout()}
@@ -515,6 +525,7 @@ function App() {
             </div>}
 
           {activePage === "beranda" && <DashboardPage
+    userDisplayName={userDisplayName}
     metrics={metrics}
     weeklySummary={weeklySummary}
     weeklyAiSummary={weeklyAiSummary}
@@ -571,6 +582,16 @@ function App() {
     observations={observations}
     onAskAnalytics={handleAskAnalytics}
     onNavigate={navigateTo}
+  />}
+
+          {activePage === "akun" && <AccountPage
+    key={session.user.id}
+    user={session.user}
+    displayName={userDisplayName}
+    isDemoAccount={isDemoAccount}
+    onUserUpdated={handleUserUpdated}
+    onLogout={() => void handleLogout()}
+    isLoggingOut={isLoggingOut}
   />}
         </main>
       </div>

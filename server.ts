@@ -104,7 +104,10 @@ function formatIdrServer(amount: number): string {
 function buildSystemInstruction(todayIso: string): string {
   return [
     'Kamu adalah asisten pencatat keuangan harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.',
-    `Tanggal hari ini adalah ${todayIso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna, struk, atau screenshot tidak menyebutkan tanggal.`,
+    `Tanggal hari ini adalah ${todayIso}.`,
+    'ATURAN TANGGAL KETAT (WAJIB DIPATUHI):',
+    `- Jika teks, rekaman suara, atau foto struk/bukti bayar TIDAK menyebutkan atau menampilkan tanggal transaksi secara eksplisit (termasuk ucapan seperti "tadi", "barusan", atau tanpa keterangan hari), kamu WAJIB mengisi has_explicit_date = false dan date = "${todayIso}". JANGAN PERNAH menebak, mengarang, atau memakai tahun/tanggal lain.`,
+    `- Isi has_explicit_date = true HANYA jika tanggal spesifik (misal "10 Des", "12/04/2026") atau waktu relatif lampau (misal "kemarin", "2 hari lalu") benar-benar disebutkan secara eksplisit atau tercetak jelas di struk/screenshot; jika relatif, hitung mundur secara akurat dari ${todayIso}.`,
     'Tugasmu: Ekstrak SEMUA transaksi (baik Pengeluaran maupun Pemasukan) dari input (rekaman suara bahasa Indonesia santai, foto struk kertas, screenshot bukti bayar digital, atau catatan teks bebas) menjadi daftar objek JSON terstruktur.',
     '',
     'ATURAN TIPE TRANSAKSI (`type`):',
@@ -171,7 +174,11 @@ const EXPENSE_RESPONSE_SCHEMA = {
           },
           date: {
             type: Type.STRING,
-            description: 'Tanggal transaksi format YYYY-MM-DD.',
+            description: 'Tanggal transaksi format YYYY-MM-DD. WAJIB sama dengan tanggal hari ini jika tidak ada tanggal eksplisit di input.',
+          },
+          has_explicit_date: {
+            type: Type.BOOLEAN,
+            description: 'True HANYA jika tanggal atau waktu relatif lampau benar-benar disebutkan di teks/audio atau tercetak di struk; false jika tidak ada tanggal di input.',
           },
           confidence: {
             type: Type.STRING,
@@ -183,7 +190,16 @@ const EXPENSE_RESPONSE_SCHEMA = {
             description: 'Catatan verifikasi singkat opsional (misal rincian biaya admin atau bagian buram).',
           },
         },
-        required: ['type', 'item', 'category', 'funding_source', 'amount_idr', 'date', 'confidence'],
+        required: [
+          'type',
+          'item',
+          'category',
+          'funding_source',
+          'amount_idr',
+          'date',
+          'has_explicit_date',
+          'confidence',
+        ],
       },
     },
     summary_insight: {
@@ -339,6 +355,36 @@ function parseJsonSafely(rawText: string | undefined): {
         ? parsed.summary_insight.trim()
         : 'Transaksi berhasil dianalisis oleh Spendly AI.',
   };
+}
+
+function isValidIsoCalendarDate(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(year, month - 1, day);
+  return (
+    dt.getFullYear() === year &&
+    dt.getMonth() + 1 === month &&
+    dt.getDate() === day
+  );
+}
+
+function enforceDefaultDates(transactions: unknown[], todayIso: string): unknown[] {
+  return transactions.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const obj = entry as Record<string, unknown>;
+    const hasExplicitDate = obj.has_explicit_date === true;
+    const validDate = isValidIsoCalendarDate(obj.date) ? obj.date.trim() : null;
+    return {
+      ...obj,
+      has_explicit_date: hasExplicitDate,
+      date: hasExplicitDate && validDate ? validDate : todayIso,
+    };
+  });
 }
 
 async function generateWithFallback(
@@ -526,6 +572,7 @@ async function createServer() {
       const parsed = parseJsonSafely(response.text);
       res.json({
         ...parsed,
+        transactions: enforceDefaultDates(parsed.transactions, todayIso),
         source: 'Teks',
       });
     } catch (error) {
@@ -592,6 +639,7 @@ async function createServer() {
       const parsed = parseJsonSafely(response.text);
       res.json({
         ...parsed,
+        transactions: enforceDefaultDates(parsed.transactions, todayIso),
         source: 'Struk',
       });
     } catch (error) {
@@ -653,6 +701,7 @@ async function createServer() {
       const parsed = parseJsonSafely(response.text);
       res.json({
         ...parsed,
+        transactions: enforceDefaultDates(parsed.transactions, todayIso),
         source: 'Suara',
       });
     } catch (error) {

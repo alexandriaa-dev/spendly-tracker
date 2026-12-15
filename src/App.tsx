@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
+import type { Session, User } from '@supabase/supabase-js';
 import { AlertCircle, Loader2, Wallet, X } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { SidebarNav } from './components/SidebarNav';
@@ -7,6 +7,7 @@ import { DashboardPage } from './components/DashboardPage';
 import { CapturePage } from './components/CapturePage';
 import { HistoryPage } from './components/HistoryPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
+import { AccountPage } from './components/AccountPage';
 import {
   EditTransactionModal,
   type TransactionEditPayload,
@@ -44,6 +45,7 @@ import {
   generateTransactionsCsv,
   getTodayIsoDate,
   normalizeExtractedTransactions,
+  resolveUserDisplayName,
 } from './utils/expenseLogic';
 import { INITIAL_AI_INSIGHT } from './utils/sampleData';
 import { sortTransactionsNewestFirst } from './utils/supabaseMapper';
@@ -55,6 +57,7 @@ const ROUTE_TO_PATH: Record<PageRoute, string> = {
   catat: '/catat',
   riwayat: '/riwayat',
   analitik: '/analitik',
+  akun: '/akun',
 };
 
 const DEFAULT_FILTERS: TransactionFilters = {
@@ -71,6 +74,7 @@ function resolveRouteFromPathname(pathname: string): PageRoute {
   if (clean === '/catat') return 'catat';
   if (clean === '/riwayat') return 'riwayat';
   if (clean === '/analitik') return 'analitik';
+  if (clean === '/akun') return 'akun';
   return 'beranda';
 }
 
@@ -543,6 +547,10 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
+  const handleUserUpdated = useCallback((updatedUser: User) => {
+    setSession((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+  }, []);
+
   // Initial session check splash
   if (!authReady) {
     return (
@@ -561,7 +569,7 @@ export default function App() {
     );
   }
 
-  // Unauthenticated state -> Indonesian Auth Screen with 1-Click Demo Judge Login
+  // Unauthenticated state -> Indonesian Auth Screen
   if (!session) {
     return (
       <AuthScreen
@@ -572,6 +580,13 @@ export default function App() {
   }
 
   const userEmail = session.user.email ?? 'pengguna@spendly.app';
+  const rawMetadataUsername =
+    typeof session.user.user_metadata?.username === 'string'
+      ? session.user.user_metadata.username
+      : typeof session.user.user_metadata?.full_name === 'string'
+        ? session.user.user_metadata.full_name
+        : undefined;
+  const userDisplayName = resolveUserDisplayName(rawMetadataUsername, session.user.email);
   const isDemoAccount = isDemoJudgeEmail(session.user.email);
 
   return (
@@ -584,6 +599,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         needsReviewCount={metrics.needsReviewCount}
+        userDisplayName={userDisplayName}
         userEmail={userEmail}
         isDemoAccount={isDemoAccount}
         onLogout={() => void handleLogout()}
@@ -622,6 +638,7 @@ export default function App() {
 
           {activePage === 'beranda' && (
             <DashboardPage
+              userDisplayName={userDisplayName}
               metrics={metrics}
               weeklySummary={weeklySummary}
               weeklyAiSummary={weeklyAiSummary}
@@ -684,6 +701,18 @@ export default function App() {
               observations={observations}
               onAskAnalytics={handleAskAnalytics}
               onNavigate={navigateTo}
+            />
+          )}
+
+          {activePage === 'akun' && (
+            <AccountPage
+              key={session.user.id}
+              user={session.user}
+              displayName={userDisplayName}
+              isDemoAccount={isDemoAccount}
+              onUserUpdated={handleUserUpdated}
+              onLogout={() => void handleLogout()}
+              isLoggingOut={isLoggingOut}
             />
           )}
         </main>

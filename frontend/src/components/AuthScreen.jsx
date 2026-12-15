@@ -85,98 +85,100 @@ function AuthScreen({ theme, onToggleTheme }) {
     data-testid="auth-screen"
     className="min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100"
   >
-      <div className="mx-auto grid min-h-screen max-w-[1440px] grid-cols-1 lg:grid-cols-12">
+      <div className="grid min-h-screen w-full grid-cols-1 lg:grid-cols-12">
         {
     /* Left Brand & Value Proposition Panel */
   }
-        <section className="relative flex flex-col justify-between bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 px-6 py-8 text-white sm:px-10 sm:py-12 lg:col-span-6 lg:px-14 lg:py-14">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-                <Wallet className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="text-xl font-bold tracking-tight text-white">Spendly</span>
-            </div>
+        <section className="relative flex flex-col bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 px-6 py-6 text-white sm:px-10 sm:py-8 lg:col-span-6 lg:px-12 lg:py-7 xl:px-16 xl:py-9">
+          <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-between gap-5 lg:gap-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+                  <Wallet className="h-4.5 w-4.5" aria-hidden="true" />
+                </span>
+                <span className="text-lg font-bold tracking-tight text-white">Spendly</span>
+              </div>
 
-            <button
+              <button
     type="button"
     onClick={onToggleTheme}
     aria-label={theme === "dark" ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
-    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-100 transition-colors hover:bg-white/15"
+    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-slate-100 transition-colors hover:bg-white/15"
   >
-              {theme === "dark" ? <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" /> : <Moon className="h-4 w-4 text-sky-200" aria-hidden="true" />}
-            </button>
-          </div>
+                {theme === "dark" ? <Sun className="h-4 w-4 text-amber-300" aria-hidden="true" /> : <Moon className="h-4 w-4 text-sky-200" aria-hidden="true" />}
+              </button>
+            </div>
 
-          <div className="my-10 max-w-lg lg:my-0">
-            <p className="text-xs font-semibold text-sky-300">
-              Pencatat Keuangan Harian Multimodal AI
-            </p>
-            <h1 className="mt-3 text-3xl font-bold leading-tight tracking-tight text-white sm:text-4xl [text-wrap:balance]">
-              Catat pemasukan &amp; pengeluaran dalam hitungan detik, tersimpan aman per akun.
-            </h1>
-            <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-[15px]">
-              Cukup rekam suara santai, unggah foto struk kertas atau screenshot QRIS/m-banking,
-              atau ketik catatan bebas. Seluruh riwayat Anda tersinkronisasi otomatis ke cloud.
-            </p>
+            <div className="py-1">
+              <p className="text-xs font-semibold tracking-wide text-sky-300">
+                Pencatat Keuangan Harian Multimodal AI
+              </p>
+              <h1 className="mt-2 text-2xl font-bold leading-[1.18] tracking-tight text-white sm:text-[28px] xl:text-[32px] [text-wrap:balance]">
+                Catat pemasukan &amp; pengeluaran dalam hitungan detik, tersimpan aman per akun.
+              </h1>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
+                Cukup rekam suara santai, unggah foto struk kertas atau screenshot QRIS/m-banking,
+                atau ketik catatan bebas. Seluruh riwayat Anda tersinkronisasi otomatis ke cloud.
+              </p>
 
-            <div className="mt-8 space-y-4 border-t border-white/10 pt-7">
-              <div className="flex items-start gap-3.5">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300">
-                  <Mic className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    Input Suara, Struk, QRIS &amp; Prompt Cepat
-                  </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
-                    Google Gemini memisahkan item pemasukan, pengeluaran, kategori, serta sumber
-                    dana otomatis.
-                  </p>
+              <div className="mt-4 space-y-2.5 border-t border-white/10 pt-4">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300">
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold leading-snug text-white">
+                      Input Suara, Struk, QRIS &amp; Prompt Cepat
+                    </p>
+                    <p className="mt-0.5 text-xs leading-snug text-slate-300">
+                      Google Gemini memisahkan item pemasukan, pengeluaran, kategori, serta sumber
+                      dana otomatis.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-start gap-3.5">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300">
-                  <Receipt className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    Ringkasan 7 Hari &amp; Tanya Spendly AI
-                  </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
-                    Pantau arus kas bersih mingguan dan ajukan pertanyaan langsung atas riwayat
-                    transaksi Anda sendiri.
-                  </p>
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300">
+                    <Receipt className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold leading-snug text-white">
+                      Ringkasan 7 Hari &amp; Tanya Spendly AI
+                    </p>
+                    <p className="mt-0.5 text-xs leading-snug text-slate-300">
+                      Pantau arus kas bersih mingguan dan ajukan pertanyaan langsung atas riwayat
+                      transaksi Anda sendiri.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-start gap-3.5">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-300">
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    Isolasi Data Ketat dengan Supabase PostgreSQL
-                  </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
-                    Setiap akun dilindungi autentikasi dan Row Level Security sehingga catatan Anda
-                    hanya bisa diakses oleh Anda.
-                  </p>
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-300">
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold leading-snug text-white">
+                      Isolasi Data Ketat dengan Supabase PostgreSQL
+                    </p>
+                    <p className="mt-0.5 text-xs leading-snug text-slate-300">
+                      Setiap akun dilindungi autentikasi dan Row Level Security sehingga catatan
+                      Anda hanya bisa diakses oleh Anda.
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <p className="text-xs text-slate-400">
-            Spendly · Google Gemini Multimodal &amp; Supabase Cloud Persistence
-          </p>
+            <p className="border-t border-white/10 pt-3 text-xs text-slate-400">
+              Spendly · Google Gemini Multimodal &amp; Supabase Cloud Persistence
+            </p>
+          </div>
         </section>
 
         {
     /* Right Authentication Form */
   }
-        <section className="flex flex-col justify-center px-5 py-10 sm:px-10 lg:col-span-6 lg:px-16">
+        <section className="flex items-center justify-center px-5 py-8 sm:px-10 lg:col-span-6 lg:px-12">
           <div className="mx-auto w-full max-w-md">
             {
     /* Login / Register Card */

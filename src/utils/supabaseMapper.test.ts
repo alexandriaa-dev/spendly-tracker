@@ -121,8 +121,13 @@ test('mapSupabaseAuthError and mapSupabaseDbError return clear Indonesian messag
   assert.match(mapSupabaseAuthError({ message: 'Invalid login credentials' }), /Email atau kata sandi salah/);
   assert.match(mapSupabaseAuthError({ message: 'User already registered' }), /sudah terdaftar/);
   assert.match(mapSupabaseAuthError({ message: 'Password should be at least 6 characters' }), /minimal 6 karakter/);
+  assert.match(
+    mapSupabaseAuthError({ message: 'New password should be different from the old password' }),
+    /berbeda dari kata sandi sebelumnya/
+  );
   assert.match(mapSupabaseDbError({ message: 'new row violates row-level security policy' }), /keamanan akun/);
   assert.match(mapSupabaseDbError({ message: 'permission denied for table transactions' }), /GRANT SELECT/);
   assert.equal(getUserInitials('user@gmail.com'), 'US');
   assert.equal(getUserInitials('budi.santoso@mail.id'), 'BS');
+  assert.equal(getUserInitials('Diva Pratama'), 'DP');
 });

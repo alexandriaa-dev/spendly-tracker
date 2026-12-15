@@ -100,7 +100,11 @@ class ExtractedTransaction(BaseModel):
     )
     date: str = Field(
         ...,
-        description="Tanggal transaksi format YYYY-MM-DD (default hari ini jika tidak disebut).",
+        description="Tanggal transaksi format YYYY-MM-DD (WAJIB tanggal hari ini jika tidak disebut secara eksplisit).",
+    )
+    has_explicit_date: bool = Field(
+        default=False,
+        description="True HANYA jika tanggal atau waktu relatif lampau disebutkan eksplisit di teks/audio atau tercetak di struk; false jika tidak ada tanggal di input.",
     )
     confidence: ConfidenceLevel = Field(
         ...,
@@ -181,7 +185,10 @@ def build_system_instruction(today_iso: str) -> str:
     return "\n".join(
         [
             "Kamu adalah asisten pencatat keuangan harian pribadi bernama Spendly khusus untuk pengguna di Indonesia.",
-            f"Tanggal hari ini adalah {today_iso}. Gunakan tanggal ini sebagai default format YYYY-MM-DD jika pengguna, struk, atau screenshot tidak menyebutkan tanggal.",
+            f"Tanggal hari ini adalah {today_iso}.",
+            "ATURAN TANGGAL KETAT (WAJIB DIPATUHI):",
+            f'- Jika teks, rekaman suara, atau foto struk/bukti bayar TIDAK menyebutkan atau menampilkan tanggal secara eksplisit (termasuk "tadi", "barusan", atau tanpa keterangan hari), WAJIB isi has_explicit_date = false dan date = "{today_iso}". JANGAN mengarang atau menebak tanggal lain.',
+            f'- Isi has_explicit_date = true HANYA jika tanggal spesifik atau waktu relatif lampau ("kemarin", "2 hari lalu") benar-benar disebut eksplisit atau tercetak jelas di struk/screenshot; jika relatif, hitung mundur akurat dari {today_iso}.',
             "Tugasmu: Ekstrak SEMUA transaksi (baik Pengeluaran maupun Pemasukan) dari input (rekaman suara bahasa Indonesia santai, foto struk kertas, screenshot bukti bayar digital, atau catatan teks bebas) menjadi JSON terstruktur sesuai skema.",
             "ATURAN TIPE TRANSAKSI (type):",
             '- WAJIB "Pengeluaran" atau "Pemasukan". Satu kalimat dapat mengandung pemasukan dan pengeluaran sekaligus.',
@@ -283,6 +290,20 @@ def parse_structured_response(response) -> ExpenseExtractionResult:
             status_code=502,
             detail="Format JSON dari Gemini tidak sesuai skema. Silakan coba kirim ulang.",
         ) from exc
+
+
+def enforce_default_dates(result: ExpenseExtractionResult, today_iso: str) -> ExpenseExtractionResult:
+    normalized_items: List[ExtractedTransaction] = []
+    for tx in result.transactions:
+        resolved_date = today_iso
+        if tx.has_explicit_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", (tx.date or "").strip()):
+            try:
+                date.fromisoformat(tx.date.strip())
+                resolved_date = tx.date.strip()
+            except ValueError:
+                resolved_date = today_iso
+        normalized_items.append(tx.model_copy(update={"date": resolved_date}))
+    return result.model_copy(update={"transactions": normalized_items})
 
 
 def generate_with_fallback(client: genai.Client, contents, config: genai_types.GenerateContentConfig):
@@ -432,7 +453,7 @@ async def analyze_text(payload: AnalyzeTextRequest):
             f'Catatan transaksi pengguna (pisahkan setiap item Pengeluaran maupun Pemasukan dan tentukan funding_source secara tepat):\n"{cleaned_text}"',
             today_iso,
         )
-        extracted = parse_structured_response(response)
+        extracted = enforce_default_dates(parse_structured_response(response), today_iso)
         return AnalyzeApiResponse(
             transactions=extracted.transactions,
             summary_insight=extracted.summary_insight,
@@ -492,7 +513,7 @@ async def analyze_receipt(
             ],
             today_iso,
         )
-        extracted = parse_structured_response(response)
+        extracted = enforce_default_dates(parse_structured_response(response), today_iso)
         return AnalyzeApiResponse(
             transactions=extracted.transactions,
             summary_insight=extracted.summary_insight,
@@ -539,7 +560,7 @@ async def analyze_audio(
             ],
             today_iso,
         )
-        extracted = parse_structured_response(response)
+        extracted = enforce_default_dates(parse_structured_response(response), today_iso)
         return AnalyzeApiResponse(
             transactions=extracted.transactions,
             summary_insight=extracted.summary_insight,

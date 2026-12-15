@@ -9,6 +9,7 @@ import {
   Plus,
   Sparkles,
   Sun,
+  UserCog,
   Wallet,
 } from 'lucide-react';
 import type { PageRoute, ThemeMode } from '../types';
@@ -22,6 +23,7 @@ interface SidebarNavProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   needsReviewCount: number;
+  userDisplayName: string;
   userEmail: string;
   isDemoAccount: boolean;
   onLogout: () => void;
@@ -38,6 +40,7 @@ const NAV_ITEMS: Array<{
   { id: 'catat', label: 'Catat AI', shortLabel: 'Catat AI', icon: Sparkles },
   { id: 'riwayat', label: 'Riwayat Transaksi', shortLabel: 'Riwayat', icon: ListOrdered },
   { id: 'analitik', label: 'Analitik & Ringkasan', shortLabel: 'Analitik', icon: BarChart3 },
+  { id: 'akun', label: 'Akun', shortLabel: 'Akun', icon: UserCog },
 ];
 
 export function SidebarNav({
@@ -48,12 +51,13 @@ export function SidebarNav({
   theme,
   onToggleTheme,
   needsReviewCount,
+  userDisplayName,
   userEmail,
   isDemoAccount,
   onLogout,
   isLoggingOut,
 }: SidebarNavProps) {
-  const initials = getUserInitials(userEmail);
+  const initials = getUserInitials(userDisplayName || userEmail);
 
   return (
     <>
@@ -136,13 +140,15 @@ export function SidebarNav({
 
         {/* Bottom Controls: User Account Profile + Theme Toggle + Logout */}
         <div className="space-y-2.5 border-t border-slate-200/70 p-3 dark:border-slate-800/80">
-          {/* Authenticated User Profile Box */}
-          <div
+          {/* Authenticated User Profile Box (clicks through to Akun) */}
+          <button
+            type="button"
+            onClick={() => onNavigate('akun')}
             data-testid="sidebar-user-profile"
-            className={`flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-800/50 ${
+            className={`flex w-full items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/50 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-slate-700 dark:hover:bg-slate-800 ${
               collapsed ? 'justify-center p-2' : ''
             }`}
-            title={userEmail}
+            title={`Pengaturan Akun (${userDisplayName} · ${userEmail})`}
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 font-mono text-xs font-bold text-white">
               {initials}
@@ -150,26 +156,28 @@ export function SidebarNav({
             {!collapsed && (
               <div className="min-w-0 flex-1">
                 <p
-                  data-testid="sidebar-user-email"
+                  data-testid="sidebar-user-name"
                   className="truncate text-xs font-semibold text-slate-900 dark:text-white"
+                >
+                  {userDisplayName}
+                </p>
+                <p
+                  data-testid="sidebar-user-email"
+                  className="truncate text-[11px] text-slate-500 dark:text-slate-400"
                 >
                   {userEmail}
                 </p>
-                {isDemoAccount ? (
+                {isDemoAccount && (
                   <span
                     data-testid="demo-mode-pill"
                     className="mt-1 inline-flex items-center rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/90 dark:text-sky-300"
                   >
                     Mode Demo
                   </span>
-                ) : (
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Akun Terverifikasi
-                  </p>
                 )}
               </div>
             )}
-          </div>
+          </button>
 
           <button
             type="button"
@@ -235,12 +243,15 @@ export function SidebarNav({
             </span>
           )}
 
-          <span
-            title={userEmail}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 font-mono text-[11px] font-bold text-white"
+          <button
+            type="button"
+            onClick={() => onNavigate('akun')}
+            aria-label="Buka pengaturan akun"
+            title={`${userDisplayName} · Pengaturan Akun`}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 font-mono text-[11px] font-bold text-white transition-colors hover:bg-blue-700"
           >
             {initials}
-          </span>
+          </button>
 
           <button
             type="button"
@@ -282,7 +293,7 @@ export function SidebarNav({
       {/* Mobile Fixed Bottom Navigation Bar (<= 60px -> aggregate sticky <= 116px / 844px = 13.7%) */}
       <nav
         aria-label="Navigasi seluler"
-        className="fixed inset-x-0 bottom-0 z-30 grid h-[60px] grid-cols-4 border-t border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid h-[60px] grid-cols-5 border-t border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;

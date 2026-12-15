@@ -119,6 +119,9 @@ export function mapSupabaseAuthError(rawError: unknown): string {
   if (lower.includes('password should be at least') || lower.includes('weak_password')) {
     return 'Kata sandi terlalu pendek. Gunakan minimal 6 karakter.';
   }
+  if (lower.includes('different from the old password') || lower.includes('same_password')) {
+    return 'Kata sandi baru harus berbeda dari kata sandi sebelumnya.';
+  }
   if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
     return 'Format alamat email tidak valid. Pastikan penulisan email sudah benar.';
   }
@@ -155,13 +158,15 @@ export function mapSupabaseDbError(rawError: unknown): string {
   return 'Terjadi kendala saat menyinkronkan data ke database. Silakan coba lagi.';
 }
 
-export function getUserInitials(email: string | undefined | null): string {
-  if (!email) return 'SP';
-  const local = email.split('@')[0]?.trim() || '';
-  if (!local) return 'SP';
-  const parts = local.split(/[._-]+/).filter(Boolean);
+export function getUserInitials(nameOrEmail: string | undefined | null): string {
+  if (!nameOrEmail) return 'SP';
+  const trimmed = nameOrEmail.trim();
+  if (!trimmed) return 'SP';
+  const base = trimmed.includes('@') ? trimmed.split('@')[0]?.trim() || '' : trimmed;
+  if (!base) return 'SP';
+  const parts = base.split(/[\s._-]+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
-  return local.slice(0, 2).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
 }

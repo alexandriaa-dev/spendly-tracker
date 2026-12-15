@@ -47,6 +47,7 @@ export interface RawExtractedTransaction {
   funding_source?: string;
   amount_idr: number;
   date?: string;
+  has_explicit_date?: boolean;
   confidence?: string;
   notes?: string | null;
 }
@@ -130,7 +131,7 @@ export interface AnalyticsChatMessage {
   timestamp: string;
 }
 
-export type PageRoute = 'beranda' | 'catat' | 'riwayat' | 'analitik';
+export type PageRoute = 'beranda' | 'catat' | 'riwayat' | 'analitik' | 'akun';
 
 export type ThemeMode = 'light' | 'dark';
 
