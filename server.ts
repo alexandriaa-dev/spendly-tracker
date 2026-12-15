@@ -33,7 +33,7 @@ function resolvePort(): number {
 const PORT = resolvePort();
 const PRIMARY_MODEL =
   (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim() || 'gemini-3-flash-preview';
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash'];
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ALLOWED_TYPES = ['Pengeluaran', 'Pemasukan'];
@@ -483,12 +483,20 @@ async function generateWithFallback(
   options: ReasoningOptions = { temperature: 0.2, thinkingBudget: 1024 }
 ) {
   const modelsToTry = deduplicateModelChain([PRIMARY_MODEL, ...FALLBACK_MODELS]);
+  const backoffDelaysMs = [1000, 2200];
   let lastError: unknown;
 
-  for (const model of modelsToTry) {
-    for (const includeThinking of [true, false]) {
+  for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx += 1) {
+    const model = modelsToTry[modelIdx];
+    const maxAttempts = modelIdx === 0 ? 3 : 2;
+    const thinkingModes =
+      typeof options.thinkingBudget === 'number' && options.thinkingBudget > 0
+        ? [true, false]
+        : [false];
+
+    for (const includeThinking of thinkingModes) {
       let shouldMoveToNextModel = false;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
           const modelConfig = buildModelConfigForGemini(
             model,
@@ -505,7 +513,7 @@ async function generateWithFallback(
           lastError = err;
           const rawMsg = err instanceof Error ? err.message : String(err);
           console.error(
-            `[Spendly Gemini Error] model=${model} includeThinking=${includeThinking}: ${rawMsg}`
+            `[Spendly Gemini Error] model=${model} includeThinking=${includeThinking} attempt=${attempt + 1}/${maxAttempts}: ${rawMsg}`
           );
           const msg = rawMsg.toLowerCase();
           const isUnsupportedParamError =
@@ -521,6 +529,7 @@ async function generateWithFallback(
             msg.includes('503') ||
             msg.includes('unavailable') ||
             msg.includes('high demand') ||
+            msg.includes('overloaded') ||
             msg.includes('429');
           const isModelUnavailable = msg.includes('404') || msg.includes('not_found');
 
@@ -531,8 +540,9 @@ async function generateWithFallback(
             shouldMoveToNextModel = true;
             break;
           }
-          if (isTransient && attempt === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 600));
+          if (isTransient && attempt < maxAttempts - 1) {
+            const delay = backoffDelaysMs[Math.min(attempt, backoffDelaysMs.length - 1)];
+            await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
           if (isTransient) {
@@ -566,7 +576,7 @@ async function generateExpenseJson(
       responseMimeType: 'application/json',
       responseSchema: EXPENSE_RESPONSE_SCHEMA,
     },
-    { temperature: 0.15, thinkingBudget: 512 }
+    { temperature: 0.15, thinkingBudget: 0 }
   );
 }
 

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 load_dotenv()
 
 PRIMARY_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
-FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-3.5-flash")
+FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 ALLOWED_IMAGE_MIMES = {
@@ -576,10 +576,14 @@ def generate_with_fallback(
 ):
     last_exc: Optional[Exception] = None
     model_chain = _deduplicate_models([PRIMARY_MODEL, *FALLBACK_MODELS])
-    for model_name in model_chain:
-        for include_thinking in (True, False):
+    for model_idx, model_name in enumerate(model_chain):
+        # Give primary standard Flash model up to 3 attempts with backoff before failing over
+        max_attempts = 3 if model_idx == 0 else 2
+        backoff_delays = (1.0, 2.2)
+        thinking_modes = (True, False) if (thinking_budget and thinking_budget > 0) else (False,)
+        for include_thinking in thinking_modes:
             should_move_to_next_model = False
-            for attempt in range(2):
+            for attempt in range(max_attempts):
                 try:
                     config = _build_model_config(
                         model_name,
@@ -597,7 +601,7 @@ def generate_with_fallback(
                     last_exc = exc
                     print(
                         f"[Spendly Gemini Error] model={model_name} include_thinking={include_thinking} "
-                        f"attempt={attempt + 1} exc={type(exc).__name__}: {exc}",
+                        f"attempt={attempt + 1}/{max_attempts} exc={type(exc).__name__}: {exc}",
                         flush=True,
                     )
                     msg = str(exc).lower()
@@ -615,6 +619,7 @@ def generate_with_fallback(
                         or "unavailable" in msg
                         or "high demand" in msg
                         or "429" in msg
+                        or "overloaded" in msg
                     )
                     is_model_unavailable = "404" in msg or "not_found" in msg
 
@@ -627,8 +632,9 @@ def generate_with_fallback(
                     if is_model_unavailable:
                         should_move_to_next_model = True
                         break
-                    if is_transient and attempt == 0:
-                        time.sleep(0.6)
+                    if is_transient and attempt < max_attempts - 1:
+                        delay = backoff_delays[min(attempt, len(backoff_delays) - 1)]
+                        time.sleep(delay)
                         continue
                     if is_transient:
                         should_move_to_next_model = True
@@ -658,7 +664,7 @@ def generate_expense_structured(
         contents,
         base_kwargs,
         temperature=0.15,
-        thinking_budget=512,
+        thinking_budget=0,
     )
 
 
