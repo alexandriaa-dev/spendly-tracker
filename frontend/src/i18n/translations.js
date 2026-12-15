@@ -107,7 +107,7 @@ const TRANSLATIONS = {
       noDataYet: "Belum ada data",
       none: "Belum ada",
       autoHigh: "Otomatis Tinggi",
-      logout: "Keluar (Logout)",
+      logout: "Keluar",
       loggingOut: "Keluar...",
       logoutShort: "Keluar",
       sessionExpired: "Sesi akun tidak ditemukan. Silakan masuk kembali.",
