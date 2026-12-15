@@ -572,15 +572,16 @@ def generate_with_fallback(
     base_config_kwargs: Dict,
     *,
     temperature: Optional[float] = 0.2,
-    thinking_budget: Optional[int] = 1024,
+    thinking_budget: Optional[int] = 0,
 ):
     last_exc: Optional[Exception] = None
     model_chain = _deduplicate_models([PRIMARY_MODEL, *FALLBACK_MODELS])
     for model_idx, model_name in enumerate(model_chain):
-        # Give primary standard Flash model up to 3 attempts with backoff before failing over
-        max_attempts = 3 if model_idx == 0 else 2
-        backoff_delays = (1.0, 2.2)
-        thinking_modes = (True, False) if (thinking_budget and thinking_budget > 0) else (False,)
+        # Fast failover to stay well inside Vercel serverless timeouts:
+        # retry primary once briefly on 503; immediately move on for 404/429 or fallback errors
+        max_attempts = 2 if model_idx == 0 else 1
+        use_thinking = bool(thinking_budget and thinking_budget > 0 and model_idx == 0)
+        thinking_modes = (True, False) if use_thinking else (False,)
         for include_thinking in thinking_modes:
             should_move_to_next_model = False
             for attempt in range(max_attempts):
@@ -589,7 +590,7 @@ def generate_with_fallback(
                         model_name,
                         base_config_kwargs,
                         temperature=temperature,
-                        thinking_budget=thinking_budget,
+                        thinking_budget=thinking_budget if include_thinking else 0,
                         include_thinking=include_thinking,
                     )
                     return client.models.generate_content(
@@ -614,13 +615,8 @@ def generate_with_fallback(
                         or "not supported" in msg
                         or "400" in msg
                     )
-                    is_transient = (
-                        "503" in msg
-                        or "unavailable" in msg
-                        or "high demand" in msg
-                        or "429" in msg
-                        or "overloaded" in msg
-                    )
+                    is_rate_limit = "429" in msg or "resource_exhausted" in msg or "quota" in msg
+                    is_busy = "503" in msg or "unavailable" in msg or "high demand" in msg or "overloaded" in msg
                     is_model_unavailable = "404" in msg or "not_found" in msg
 
                     if is_unsupported_param_error:
@@ -629,14 +625,13 @@ def generate_with_fallback(
                             flush=True,
                         )
                         break
-                    if is_model_unavailable:
+                    if is_model_unavailable or is_rate_limit:
                         should_move_to_next_model = True
                         break
-                    if is_transient and attempt < max_attempts - 1:
-                        delay = backoff_delays[min(attempt, len(backoff_delays) - 1)]
-                        time.sleep(delay)
+                    if is_busy and attempt < max_attempts - 1:
+                        time.sleep(0.4)
                         continue
-                    if is_transient:
+                    if is_busy:
                         should_move_to_next_model = True
                         break
                     raise
@@ -994,7 +989,7 @@ async def weekly_summary(payload: WeeklySummaryRequest):
             prompt,
             {"system_instruction": system_instruction},
             temperature=0.2,
-            thinking_budget=512,
+            thinking_budget=0,
         )
         summary_text = re.sub(r"\s+", " ", (getattr(response, "text", None) or "").strip())
         if not summary_text:
@@ -1120,7 +1115,7 @@ async def chat_analytics(payload: AnalyticsChatRequest):
             contents,
             {"system_instruction": system_instruction},
             temperature=0.2 if has_prior_turns else 0.15,
-            thinking_budget=1024,
+            thinking_budget=0,
         )
         answer_text = (getattr(response, "text", None) or "").strip()
         if not answer_text:

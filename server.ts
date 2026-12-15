@@ -480,19 +480,17 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   contents: unknown,
   baseConfig: Record<string, unknown>,
-  options: ReasoningOptions = { temperature: 0.2, thinkingBudget: 1024 }
+  options: ReasoningOptions = { temperature: 0.2, thinkingBudget: 0 }
 ) {
   const modelsToTry = deduplicateModelChain([PRIMARY_MODEL, ...FALLBACK_MODELS]);
-  const backoffDelaysMs = [1000, 2200];
   let lastError: unknown;
 
   for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx += 1) {
     const model = modelsToTry[modelIdx];
-    const maxAttempts = modelIdx === 0 ? 3 : 2;
-    const thinkingModes =
-      typeof options.thinkingBudget === 'number' && options.thinkingBudget > 0
-        ? [true, false]
-        : [false];
+    const maxAttempts = modelIdx === 0 ? 2 : 1;
+    const useThinking =
+      modelIdx === 0 && typeof options.thinkingBudget === 'number' && options.thinkingBudget > 0;
+    const thinkingModes = useThinking ? [true, false] : [false];
 
     for (const includeThinking of thinkingModes) {
       let shouldMoveToNextModel = false;
@@ -501,7 +499,7 @@ async function generateWithFallback(
           const modelConfig = buildModelConfigForGemini(
             model,
             baseConfig,
-            options,
+            includeThinking ? options : { ...options, thinkingBudget: 0 },
             includeThinking
           );
           return await ai.models.generateContent({
@@ -525,27 +523,27 @@ async function generateWithFallback(
               msg.includes('invalid_argument') ||
               msg.includes('not supported') ||
               msg.includes('400'));
-          const isTransient =
+          const isRateLimit =
+            msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota');
+          const isBusy =
             msg.includes('503') ||
             msg.includes('unavailable') ||
             msg.includes('high demand') ||
-            msg.includes('overloaded') ||
-            msg.includes('429');
+            msg.includes('overloaded');
           const isModelUnavailable = msg.includes('404') || msg.includes('not_found');
 
           if (isUnsupportedParamError) {
             break; // retry same model without thinkingConfig
           }
-          if (isModelUnavailable) {
+          if (isModelUnavailable || isRateLimit) {
             shouldMoveToNextModel = true;
             break;
           }
-          if (isTransient && attempt < maxAttempts - 1) {
-            const delay = backoffDelaysMs[Math.min(attempt, backoffDelaysMs.length - 1)];
-            await new Promise((resolve) => setTimeout(resolve, delay));
+          if (isBusy && attempt < maxAttempts - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
             continue;
           }
-          if (isTransient) {
+          if (isBusy) {
             shouldMoveToNextModel = true;
             break;
           }
@@ -938,7 +936,7 @@ async function createServer() {
           closingPrompt,
         ].join('\n\n'),
         { systemInstruction },
-        { temperature: 0.2, thinkingBudget: 512 }
+        { temperature: 0.2, thinkingBudget: 0 }
       );
 
       const summary = (response.text ?? '').trim().replace(/\s+/g, ' ');
@@ -1071,7 +1069,7 @@ async function createServer() {
         ai,
         contents,
         { systemInstruction },
-        { temperature: hasPriorTurns ? 0.2 : 0.15, thinkingBudget: 1024 }
+        { temperature: hasPriorTurns ? 0.2 : 0.15, thinkingBudget: 0 }
       );
 
       const answer = (response.text ?? '').trim();
