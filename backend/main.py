@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
@@ -20,8 +21,8 @@ from pydantic import BaseModel, Field, ValidationError
 
 load_dotenv()
 
-PRIMARY_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-FALLBACK_MODELS = ("gemini-3-flash-preview", "gemini-4-hydrogen")
+PRIMARY_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
+FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-3.5-flash")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 ALLOWED_IMAGE_MIMES = {
@@ -577,45 +578,64 @@ def generate_with_fallback(
     model_chain = _deduplicate_models([PRIMARY_MODEL, *FALLBACK_MODELS])
     for model_name in model_chain:
         for include_thinking in (True, False):
-            try:
-                config = _build_model_config(
-                    model_name,
-                    base_config_kwargs,
-                    temperature=temperature,
-                    thinking_budget=thinking_budget,
-                    include_thinking=include_thinking,
-                )
-                return client.models.generate_content(
-                    model=model_name,
-                    contents=contents,
-                    config=config,
-                )
-            except (genai_errors.APIError, Exception) as exc:
-                last_exc = exc
-                print(
-                    f"[Spendly Gemini Error] model={model_name} include_thinking={include_thinking} "
-                    f"exc={type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-                msg = str(exc).lower()
-                is_unsupported_param_error = include_thinking and (
-                    "thinking" in msg
-                    or "budget" in msg
-                    or "level" in msg
-                    or "unknown name" in msg
-                    or "invalid_argument" in msg
-                    or "not supported" in msg
-                    or "400" in msg
-                )
-                if is_unsupported_param_error:
+            should_move_to_next_model = False
+            for attempt in range(2):
+                try:
+                    config = _build_model_config(
+                        model_name,
+                        base_config_kwargs,
+                        temperature=temperature,
+                        thinking_budget=thinking_budget,
+                        include_thinking=include_thinking,
+                    )
+                    return client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                except (genai_errors.APIError, Exception) as exc:
+                    last_exc = exc
                     print(
-                        f"[Spendly Gemini] Retrying model={model_name} without thinking_config...",
+                        f"[Spendly Gemini Error] model={model_name} include_thinking={include_thinking} "
+                        f"attempt={attempt + 1} exc={type(exc).__name__}: {exc}",
                         flush=True,
                     )
-                    continue
-                if "404" in msg or "not_found" in msg or "503" in msg or "unavailable" in msg:
-                    break
-                raise
+                    msg = str(exc).lower()
+                    is_unsupported_param_error = include_thinking and (
+                        "thinking" in msg
+                        or "budget" in msg
+                        or "level" in msg
+                        or "unknown name" in msg
+                        or "invalid_argument" in msg
+                        or "not supported" in msg
+                        or "400" in msg
+                    )
+                    is_transient = (
+                        "503" in msg
+                        or "unavailable" in msg
+                        or "high demand" in msg
+                        or "429" in msg
+                    )
+                    is_model_unavailable = "404" in msg or "not_found" in msg
+
+                    if is_unsupported_param_error:
+                        print(
+                            f"[Spendly Gemini] Retrying model={model_name} without thinking_config...",
+                            flush=True,
+                        )
+                        break
+                    if is_model_unavailable:
+                        should_move_to_next_model = True
+                        break
+                    if is_transient and attempt == 0:
+                        time.sleep(0.6)
+                        continue
+                    if is_transient:
+                        should_move_to_next_model = True
+                        break
+                    raise
+            if should_move_to_next_model:
+                break
     if last_exc:
         raise last_exc
     raise RuntimeError("No Gemini model succeeded")

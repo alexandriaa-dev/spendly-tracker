@@ -32,8 +32,8 @@ function resolvePort(): number {
 
 const PORT = resolvePort();
 const PRIMARY_MODEL =
-  (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
-const FALLBACK_MODELS = ['gemini-3-flash-preview', 'gemini-4-hydrogen'];
+  (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim() || 'gemini-3-flash-preview';
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash'];
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ALLOWED_TYPES = ['Pengeluaran', 'Pemasukan'];
